@@ -1,7 +1,6 @@
 package com.huanchengfly.tieba.post.ui.page
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Color
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.huanchengfly.tieba.post.ui.common.AppNavigator
 import com.huanchengfly.tieba.post.ui.page.chat.ChatPage
@@ -20,8 +19,6 @@ import com.huanchengfly.tieba.post.ui.page.hottopic.detail.TopicDetailViewModel
 import com.huanchengfly.tieba.post.ui.page.hottopic.list.HotTopicListPage
 import com.huanchengfly.tieba.post.ui.page.main.notifications.NotificationsPage
 import com.huanchengfly.tieba.post.ui.page.main.notifications.list.NotificationsType
-import com.huanchengfly.tieba.post.ui.page.reply.ReplyPageBottomSheet
-import com.huanchengfly.tieba.post.ui.page.reply.ReplyViewModel
 import com.huanchengfly.tieba.post.ui.page.search.SearchPage
 import com.huanchengfly.tieba.post.ui.page.settings.theme.AppThemePage
 import com.huanchengfly.tieba.post.ui.page.subposts.SubPostsPage
@@ -38,7 +35,6 @@ import com.huanchengfly.tieba.post.ui.page.user.followlist.FollowListPage
 import com.huanchengfly.tieba.post.ui.page.user.followlist.FollowListViewModel
 import com.huanchengfly.tieba.post.ui.page.webview.WebViewPage
 import com.huanchengfly.tieba.post.ui.widgets.compose.video.LocalVideoPreviewState
-import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.nav.core.NavEntryBuilder
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import androidx.compose.runtime.remember
@@ -211,17 +207,6 @@ internal fun NavEntryBuilder.appDestinations(navigator: AppNavigator) {
 
     entry<Destination.CopyText> { route ->
         CopyTextDialogPage(text = route.text, onBack = { navigator.navigateUp() })
-    }
-
-    entry<Destination.Reply> { route ->
-        // The reply editor owns its own Scaffold: it draws full-window and hosts in-page glass dialogs.
-        MiuixScaffold(containerColor = Color.Transparent) {
-            ReplyPageBottomSheet(
-                params = route,
-                onBack = { navigator.navigateUp() },
-                viewModel = hiltViewModel<ReplyViewModel, ReplyViewModel.Factory> { it.create(route) },
-            )
-        }
     }
 }
 

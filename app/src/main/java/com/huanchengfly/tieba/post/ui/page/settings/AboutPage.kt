@@ -69,7 +69,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 
-private const val URL_PROJECT_GITHUB = "https://github.com/chenbiwei520-alt/TiebaLite/tree/miuix"
+private const val URL_PROJECT_GITHUB = "https://github.com/Jeaceny818/TiebaLite/tree/miuix"
 
 @Composable
 fun AboutPage(
@@ -173,9 +173,27 @@ fun AboutPage(
                     colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant)
                 )
 
+                // Same tinted-blur treatment as the wordmark above: the glyphs mask a maximally
+                // blurred capture of the flowing light (DstIn), so the tagline reads as tinted
+                // glass instead of flat paint. Plain text when the blur cannot run.
                 MiuixText(
                     text = stringResource(R.string.welcome_intro_subtitle),
-                    modifier = Modifier.offset(y = (-24).dp),
+                    modifier = Modifier
+                        .offset(y = (-24).dp)
+                        .then(
+                            if (lightBackdrop != null) {
+                                Modifier.textureBlur(
+                                    backdrop = lightBackdrop,
+                                    shape = RectangleShape,
+                                    blurRadius = BlurDefaults.MaxBlurRadius,
+                                    noiseCoefficient = BlurDefaults.NoiseCoefficient,
+                                    colors = BlurDefaults.blurColors(blendColors = logoBlend),
+                                    contentBlendMode = ComposeBlendMode.DstIn,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
                     style = MaterialTheme.typography.titleMedium
                 )
 
@@ -211,7 +229,6 @@ fun AboutPage(
 
                     SegmentedPreference(
                         title = context.getString(R.string.about_source_code),
-                        summary = URL_PROJECT_GITHUB,
                         leadingIcon = GitHubInvertocat,
                         position = PreferenceGroupPosition.Middle,
                         containerColor = rowContainer,
@@ -442,7 +459,7 @@ fun AboutPage(onBack: () -> Unit, paneMode: Boolean = false) {
         paneMode = paneMode,
         onDisclaimerClicked = disclaimerDialogState::show,
         onHomePageClicked = { launchCustomTab(URL_PROJECT_GITHUB) },
-        onLicenseClicked = { launchCustomTab("${URL_PROJECT_GITHUB}/blob/main/LICENSE") },
+        onLicenseClicked = { launchCustomTab("${URL_PROJECT_GITHUB}/blob/miuix/LICENSE") },
     )
 
     GlassDialog(

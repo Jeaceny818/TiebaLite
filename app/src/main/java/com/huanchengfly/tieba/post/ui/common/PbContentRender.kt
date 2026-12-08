@@ -1,8 +1,10 @@
 package com.huanchengfly.tieba.post.ui.common
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.Composable
@@ -11,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
@@ -22,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +51,12 @@ import com.huanchengfly.tieba.post.ui.widgets.compose.video.LocalVideoPreviewSta
 import com.huanchengfly.tieba.post.utils.ThemeUtil
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import com.huanchengfly.tieba.post.ui.common.currentAppNavigator
+
+/**
+ * 单张配图的最大高度。默认不限制；帖子页左栏会提供一个上限（澎湃OS 大屏规范：配图高度
+ * 需限制占屏比），避免大屏下单张长图把整栏撑满。
+ */
+val LocalMediaMaxHeight = staticCompositionLocalOf<Dp> { Dp.Unspecified }
 
 @Immutable
 interface PbContentRender {
@@ -142,14 +152,22 @@ value class TextContentRender(val value: AnnotatedString) : PbContentRender {
 
     @Composable
     override fun Render() {
-        NetworkImage(
-            modifier = Modifier
-                .squircleClip(SquircleCornerRadius.Small)
-                .fillMaxWidth(singleMediaFraction)
-                .aspectRatio(ratio = dimensions?.run { width * 1f / height } ?: 1.0f),
-            imageUrl = picUrl,
-            photoViewDataProvider = { photoViewData },
-        )
+        val maxHeight = LocalMediaMaxHeight.current
+        val ratio = dimensions?.run { width * 1f / height } ?: 1.0f
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth(singleMediaFraction)) {
+            // 有上限且按宽度撑满会超高时，固定高度并裁剪；否则保持原有宽高比。
+            val capped = maxHeight != Dp.Unspecified && maxWidth / ratio > maxHeight
+            NetworkImage(
+                modifier = Modifier
+                    .squircleClip(SquircleCornerRadius.Small)
+                    .fillMaxWidth()
+                    .then(
+                        if (capped) Modifier.height(maxHeight) else Modifier.aspectRatio(ratio)
+                    ),
+                imageUrl = picUrl,
+                photoViewDataProvider = { photoViewData },
+            )
+        }
     }
 
     fun copy(

@@ -3,6 +3,7 @@ package com.huanchengfly.tieba.post.ui.widgets.compose
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.getValue
@@ -12,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_EXPANDED_LOWER_BOUND
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOWER_BOUND
@@ -22,6 +24,7 @@ import com.huanchengfly.tieba.post.LocalWindowAdaptiveInfo
 fun Container(
     modifier: Modifier = Modifier,
     fluid: Boolean = false,
+    maxWidth: Dp = Dp.Unspecified,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val info = LocalWindowAdaptiveInfo.current
@@ -37,7 +40,8 @@ fun Container(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = modifier.fillMaxWidth(widthFraction),
+            // maxWidth 必须排在 fillMaxWidth 之后：先按比例取宽，再硬性封顶（比例不足时不起作用）。
+            modifier = modifier.fillMaxWidth(widthFraction).widthIn(max = maxWidth),
         ) {
             content()
         }

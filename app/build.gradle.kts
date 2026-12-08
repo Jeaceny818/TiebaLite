@@ -248,6 +248,10 @@ kotlin {
 configurations.configureEach {
     exclude("org.jetbrains.kotlin", "kotlin-stdlib-jdk7")
     exclude("org.jetbrains.kotlin", "kotlin-stdlib-jdk8")
+    // Hilt/Dagger 的 javac 处理器经未 shade 的 kotlin-metadata-jvm 读 Kotlin metadata；
+    // dagger 2.60.1 传递依赖 2.3.x（最高读 2.4），而 Kotlin 2.5.0 编译的 app 与 miuix rc04
+    // 产物 metadata 为 2.5.0。强制处理器 classpath 上的 metadata 库到 2.5.0。
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
 }
 
 composeCompiler {
@@ -402,10 +406,18 @@ abstract class GitVersionValueSource : ValueSource<String, ValueSourceParameters
     abstract val execOperations: ExecOperations
 
     override fun obtain(): String = ByteArrayOutputStream().use { output ->
-        execOperations.exec {
-            commandLine("git", "rev-parse", "--short", "HEAD")
-            standardOutput = output
+        try {
+            execOperations.exec {
+                commandLine("git", "rev-parse", "--short", "HEAD")
+                standardOutput = output
+                // 避免 git 警告污染输出
+                errorOutput = ByteArrayOutputStream()
+                isIgnoreExitValue = false
+            }
+            output.toString().trim().ifEmpty { "nogit" }
+        } catch (e: Exception) {
+            // Gradle daemon 执行 git 受限时不让整个构建失败
+            System.getenv("BUILD_GIT") ?: "nogit"
         }
-        output.toString().trim()
     }
 }

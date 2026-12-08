@@ -464,17 +464,17 @@ fun AnimatedVisibilityScope.HomePage(
                         !transition.isRunning && gridState.canScrollBackward
                 }
             }
-            // Use the official non-progressive action-bar material path. With progressiveBlur=false
-            // GlassTopAppBar gives child buttons rawBackdrop + ActionBarMask directly; progressive
-            // mode instead routes them through the separately recorded band without that underlay.
-            // The former is independent of whether the pixels behind the actions are one large card
-            // or two narrow cards, so both list modes render the same capsule and cannot lose the
-            // capsule to the progressive band's capture gating.
+            // Official progressive branch, same band geometry / start fraction / scrim as the
+            // profile and search pages. The capsules opt out of header material inheritance
+            // (inheritTopBarMaterial=false) and sample the Scaffold capture directly with their
+            // own material, so they never depend on the progressive band's capture gating: the
+            // pill keeps its material at rest and in both list modes (the 533 double-column loss
+            // came from buttons sampling the separately recorded band).
             GlassTopAppBar(
                 title = "",
                 isContentScrolled = contentScrolled,
                 expandable = false,
-                progressiveBlur = false,
+                progressiveBlur = true,
                 backdrop = glassBackdrop,
                 scrollBehavior = scrollBehavior,
                 actions = {
@@ -483,6 +483,8 @@ fun AnimatedVisibilityScope.HomePage(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassIconButton(
                                 onClick = { if (!isSinging) TiebaUtil.startSign(context) },
+                                inheritTopBarMaterial = false,
+                                backdrop = glassBackdrop,
                             ) {
                                 Icon(
                                     imageVector = AppIcons.Ok,
@@ -497,6 +499,8 @@ fun AnimatedVisibilityScope.HomePage(
 
                             GlassIconButton(
                                 onClick = viewModel::onListModeChanged,
+                                inheritTopBarMaterial = false,
+                                backdrop = glassBackdrop,
                             ) {
                                 // Icon doubles as the state indicator: list view while in single-column
                                 // mode, grid view while in two-column mode.

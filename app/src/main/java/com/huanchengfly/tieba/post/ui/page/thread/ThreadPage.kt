@@ -64,9 +64,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastFirstOrNull
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huanchengfly.tieba.post.LocalHabitSettings
 import com.huanchengfly.tieba.post.MacrobenchmarkConstant
@@ -83,8 +85,11 @@ import com.huanchengfly.tieba.post.ui.models.Like
 import com.huanchengfly.tieba.post.ui.models.LikeZero
 import com.huanchengfly.tieba.post.ui.models.PostData
 import com.huanchengfly.tieba.post.ui.models.SimpleForum
+import com.huanchengfly.tieba.post.ui.page.Destination
 import com.huanchengfly.tieba.post.ui.page.Destination.Forum
 import com.huanchengfly.tieba.post.ui.page.ProvideNavigator
+import com.huanchengfly.tieba.post.ui.page.reply.CommentInputSheet
+import com.huanchengfly.tieba.post.ui.page.reply.ReplyViewModel
 import com.huanchengfly.tieba.post.ui.page.threadstore.ThreadStoreUiEvent
 
 import com.huanchengfly.tieba.post.ui.widgets.compose.Avatar
@@ -124,6 +129,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import kotlinx.coroutines.launch
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_EXPANDED_LOWER_BOUND
+import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOWER_BOUND
 import com.huanchengfly.tieba.post.ui.page.currentWindowSizeClass
 import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixPinnedScrollBehavior
 import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixEnterAlwaysScrollBehavior
@@ -136,11 +142,21 @@ import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.blur.Backdrop
 import com.huanchengfly.tieba.post.ui.common.AppNavigator
+import com.huanchengfly.tieba.post.ui.common.PicContentRender
 
 /**
  * 底部余量，避免最后一条回复被右下角的 FAB 压住（FAB 60dp + 16dp 外边距 + 阴影）。
  * */
 private val ThreadFabClearance = 88.dp
+
+/** 主贴正文不超过这个字数、且没有配图 / 引用原帖 / 投票时，双栏降级为单栏居中。 */
+private const val ShortPostCharThreshold = 60
+
+/** 短水贴降级后的单栏最大宽度。 */
+private val ShortPostColumnMaxWidth = 720.dp
+
+/** 断点矩阵：Medium（600–839dp）单栏硬上限。 */
+private val MediumColumnMaxWidth = 680.dp
 
 const val ThreadResultKey = "THREAD_PAGE"
 
@@ -188,10 +204,32 @@ fun ThreadPage(
     }
 
     val lazyListState = rememberLazyListState()
+    // 短水贴降级：主贴无图、无引用原帖、无投票且正文极短时，双栏会左空右挤，改走单栏居中限宽。
+    // 只降不升：首楼加载完成后判定一次并保持，避免「预览卡 → 真实首楼」的过程中布局来回跳。
+    var singleColumnForShortPost by remember(threadId) { mutableStateOf(false) }
+    val firstPostIsShort = remember(state.firstPost, state.thread) {
+        val post = state.firstPost ?: return@remember false
+        post.contentRenders.none { it is PicContentRender } &&
+            state.thread?.originThreadInfo == null &&
+            state.thread?.pollInfo == null &&
+            post.plainText.length <= ShortPostCharThreshold
+    }
+    LaunchedEffect(firstPostIsShort) {
+        if (firstPostIsShort) singleColumnForShortPost = true
+    }
     // Wide windows split the page into post + replies (ITGSA 3.6.2). The reply pane gets its own
     // state so both panes scroll independently; medium windows keep the single stacked list.
-    val isTwoPane = currentWindowSizeClass()
-        .isWidthAtLeastBreakpoint(WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val windowSizeClass = currentWindowSizeClass()
+    val isExpandedWidth = windowSizeClass.isWidthAtLeastBreakpoint(WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isTwoPane = isExpandedWidth && !singleColumnForShortPost
+    // 单栏限宽（断点矩阵）：短水贴降级 720dp；Medium 硬上限 680dp；Compact 不限。
+    val singleColumnMaxWidth = when {
+        singleColumnForShortPost -> ShortPostColumnMaxWidth
+        !isExpandedWidth && windowSizeClass.isWidthAtLeastBreakpoint(WIDTH_DP_MEDIUM_LOWER_BOUND) ->
+            MediumColumnMaxWidth
+
+        else -> Dp.Unspecified
+    }
     val replyListState = rememberLazyListState()
     val leftScrollState = rememberScrollState()
     val activeListState = if (isTwoPane) replyListState else lazyListState
@@ -212,6 +250,10 @@ fun ThreadPage(
     var showBottomSheet by rememberSaveable { mutableStateOf(false) }
     val openBottomSheet: () -> Unit = { showBottomSheet = true }
     val closeBottomSheet: () -> Unit = { showBottomSheet = false }
+
+    // 回复面板：改为页面内状态驱动的浮层，不再压入横向导航栈
+    var replyTarget by remember { mutableStateOf<Destination.Reply?>(null) }
+    var showReplySheet by rememberSaveable { mutableStateOf(false) }
 
     viewModel.uiEvent.collectUiEventWithLifecycle {
         val message = when (it) {
@@ -280,7 +322,11 @@ fun ThreadPage(
                 }
             }
 
-            is ThreadUiEvent.ToReplyDestination -> navigator.navigateDebounced(it.direction)
+            is ThreadUiEvent.ToReplyDestination -> {
+                // 不再 navigate：否则底层帖子页会跟随横向转场向左位移，关闭时再横向回弹
+                replyTarget = it.direction
+                showReplySheet = true
+            }
 
             is ThreadUiEvent.ToSubPostsDestination -> navigator.navigateDebounced(it.direction)
 
@@ -596,7 +642,10 @@ fun ThreadPage(
                             previewThread = previewThread,
                         )
                     } else {
-                        Container(modifier = Modifier.clipToBounds()) {
+                        Container(
+                            modifier = Modifier.clipToBounds(),
+                            maxWidth = singleColumnMaxWidth,
+                        ) {
                             ThreadContent(
                                 modifier = Modifier
                                     .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
@@ -670,6 +719,20 @@ fun ThreadPage(
                     onDeleteClick = viewModel::onDeleteThread.takeIf { isMyThread },
                     closeMenu = closeBottomSheet,
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // 评论输入面板：OverlayBottomSheet 挂在当前页 Scaffold 弹层里，底层页面保持不动。
+            // ViewModel 按回复目标分实例常驻，草稿与 hint 随目标切换。
+            replyTarget?.let { target ->
+                val replyViewModel: ReplyViewModel = hiltViewModel<ReplyViewModel, ReplyViewModel.Factory>(
+                    key = "reply:${target.threadId}:${target.postId ?: 0L}:${target.subPostId ?: 0L}",
+                ) { it.create(target) }
+                CommentInputSheet(
+                    show = showReplySheet,
+                    params = target,
+                    viewModel = replyViewModel,
+                    onDismiss = { showReplySheet = false },
                 )
             }
         }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,8 @@ import com.huanchengfly.tieba.post.ui.page.Destination.Thread
 import com.huanchengfly.tieba.post.ui.page.Destination.UserProfile
 import com.huanchengfly.tieba.post.ui.page.LocalThreadOpener
 import com.huanchengfly.tieba.post.ui.page.ProvideNavigator
+import com.huanchengfly.tieba.post.ui.page.reply.CommentInputSheet
+import com.huanchengfly.tieba.post.ui.page.reply.ReplyViewModel
 import com.huanchengfly.tieba.post.ui.page.thread.PostCard
 import com.huanchengfly.tieba.post.ui.page.thread.SubPostsPreviewCache
 import com.huanchengfly.tieba.post.ui.page.thread.ThreadLikeUiEvent
@@ -192,6 +195,10 @@ private fun SubPostsContent(
 
     val lazyListState = rememberLazyListState()
 
+    // 回复面板：改为页面内状态驱动的浮层，不再压入横向导航栈（与帖子页同一套 CommentInputSheet）
+    var replyTarget by remember { mutableStateOf<Reply?>(null) }
+    var showReplySheet by rememberSaveable { mutableStateOf(false) }
+
     viewModel.uiEvent.collectUiEventWithLifecycle {
         when (it) {
             is ThreadLikeUiEvent -> toastShort(text = it.toMessage(context))
@@ -246,32 +253,30 @@ private fun SubPostsContent(
 
         // Initialize nullable click listeners:
         val onReplySubPostClickedListener: ((SubPostItemData) -> Unit)? = { item: SubPostItemData ->
-            navigator.navigateDebounced(
-                Reply(
-                    forumId = forumId,
-                    forumName = forumName.orEmpty(),
-                    threadId = threadId,
-                    postId = postId,
-                    subPostId = item.id,
-                    replyUserId = item.author.id,
-                    replyUserName = item.author.nameShow,
-                    replyUserPortrait = item.author.portrait,
-                )
+            replyTarget = Reply(
+                forumId = forumId,
+                forumName = forumName.orEmpty(),
+                threadId = threadId,
+                postId = postId,
+                subPostId = item.id,
+                replyUserId = item.author.id,
+                replyUserName = item.author.nameShow,
+                replyUserPortrait = item.author.portrait,
             )
+            showReplySheet = true
         }.takeIf { canReply && forumId > 0 }
 
         val onReplyPostClickedListener: ((PostData) -> Unit)? =  { it: PostData ->
-            navigator.navigateDebounced(
-                Reply(
-                    forumId = forumId,
-                    forumName = forumName.orEmpty(),
-                    threadId = threadId,
-                    postId = postId,
-                    replyUserId = it.author.id,
-                    replyUserName = it.author.nameShow,
-                    replyUserPortrait = it.author.portrait
-                )
+            replyTarget = Reply(
+                forumId = forumId,
+                forumName = forumName.orEmpty(),
+                threadId = threadId,
+                postId = postId,
+                replyUserId = it.author.id,
+                replyUserName = it.author.nameShow,
+                replyUserPortrait = it.author.portrait
             )
+            showReplySheet = true
         }.takeIf { canReply && forumId > 0 }
 
         val onOpenThreadClickedListener: () -> Unit = {
@@ -424,6 +429,20 @@ private fun SubPostsContent(
                         }
                     }
                 }
+            }
+
+            // 评论输入面板：OverlayBottomSheet 挂在当前页 MyScaffold 弹层里，底层页面保持不动。
+            // ViewModel 按回复目标分实例常驻，草稿与 hint 随目标切换。
+            replyTarget?.let { target ->
+                val replyViewModel: ReplyViewModel = hiltViewModel<ReplyViewModel, ReplyViewModel.Factory>(
+                    key = "reply:${target.threadId}:${target.postId ?: 0L}:${target.subPostId ?: 0L}",
+                ) { it.create(target) }
+                CommentInputSheet(
+                    show = showReplySheet,
+                    params = target,
+                    viewModel = replyViewModel,
+                    onDismiss = { showReplySheet = false },
+                )
             }
         }
     }

@@ -46,7 +46,6 @@ import androidx.compose.animation.fadeOut
 
 
 
-
 import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_EXPANDED_LOWER_BOUND
 import com.huanchengfly.tieba.post.LocalWindowAdaptiveInfo
@@ -71,7 +70,6 @@ import com.huanchengfly.tieba.post.ui.page.login.LoginDialog
 import com.huanchengfly.tieba.post.ui.page.main.MainPage
 import com.huanchengfly.tieba.post.ui.page.main.notifications.NotificationsPage
 import com.huanchengfly.tieba.post.ui.page.main.notifications.list.NotificationsType
-import com.huanchengfly.tieba.post.ui.page.reply.ReplyPageBottomSheet
 import com.huanchengfly.tieba.post.ui.page.search.SearchPage
 import com.huanchengfly.tieba.post.ui.page.settings.theme.AppThemePage
 import com.huanchengfly.tieba.post.ui.page.subposts.SubPostsPage
@@ -93,7 +91,6 @@ import com.huanchengfly.tieba.post.ui.page.forum.detail.ForumDetailViewModel
 import com.huanchengfly.tieba.post.ui.page.forum.rule.ForumRuleDetailViewModel
 import com.huanchengfly.tieba.post.ui.page.forum.searchpost.ForumSearchPostViewModel
 import com.huanchengfly.tieba.post.ui.page.hottopic.detail.TopicDetailViewModel
-import com.huanchengfly.tieba.post.ui.page.reply.ReplyViewModel
 import com.huanchengfly.tieba.post.ui.page.subposts.SubPostsViewModel
 import com.huanchengfly.tieba.post.ui.page.user.UserProfileViewModel
 import com.huanchengfly.tieba.post.ui.page.user.followlist.FansListViewModel
@@ -110,11 +107,8 @@ import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 
 const val TB_LITE_DOMAIN = "tblite"
 
-/** 分栏阈值与帖子页内部双栏一致；再窄两栏都放不下。 */
-private const val SUPPORTING_PANE_MIN_WIDTH_DP = WIDTH_DP_EXPANDED_LOWER_BOUND
-
-/** 右栏占窗口的比例，和参考稿一致：列表略窄一点。 */
-private const val SUPPORTING_PANE_FRACTION = 0.48f
+/** 大屏阈值：与帖子页内部双栏一致，再窄两栏都放不下。 */
+private const val WIDE_WINDOW_MIN_WIDTH_DP = WIDTH_DP_EXPANDED_LOWER_BOUND
 
 @Composable
 fun RootNavGraph(
@@ -122,53 +116,30 @@ fun RootNavGraph(
     navigator: AppNavigator,
     settingsRepo: SettingsRepository,
 ) {
-    val supportsSupportingPane = LocalWindowAdaptiveInfo.current.windowSizeClass
-        .isWidthAtLeastBreakpoint(SUPPORTING_PANE_MIN_WIDTH_DP)
-    // 右栏是独立的 NavDisplay：两条栈互不干扰，结果通过 AppResultBus 共享。
-    val paneBackStack = rememberNavBackStack<Destination>(Destination.DetailRoot)
-    val paneNavigator = remember(paneBackStack) { NavDisplayAppNavigator(paneBackStack) }
-    val paneOpen = supportsSupportingPane && paneBackStack.size > 1
-    val paneAlpha by animateFloatAsState(
-        targetValue = if (paneOpen) 1f else 0f,
-        animationSpec = tween(180),
-        label = "supporting-pane-alpha",
-    )
-    var lastThread by remember { mutableStateOf<Destination.Thread?>(null) }
-    // staticCompositionLocalOf 不会因值变化刷新读取方，所以走稳定 lambda + 最新值。
-    val supportsPane by rememberUpdatedState(supportsSupportingPane)
+    val isWideWindow = LocalWindowAdaptiveInfo.current.windowSizeClass
+        .isWidthAtLeastBreakpoint(WIDE_WINDOW_MIN_WIDTH_DP)
     val context = LocalContext.current
     val kitScope = rememberCoroutineScope()
-    val openThread: (Destination.Thread) -> Unit = remember(navigator, paneBackStack, context, kitScope) {
+    // staticCompositionLocalOf 不会因值变化刷新读取方，所以走稳定 lambda + 最新值。
+    val isWide by rememberUpdatedState(isWideWindow)
+
+    // 帖子一律整页压入主栈。
+    //
+    // 之前大屏会把帖子分流到右栏（占 48% 宽），结果：首页瀑布流在点击瞬间被腰斩重排，
+    // expansion() 记录的源卡片矩形跟着跳变；右栏按半屏重测断点，帖子页内部的左右双栏
+    // 永远触发不了；看图器也被限制在单侧 NavDisplay 里。
+    //
+    // 宽屏同样不走 Kit 二级窗口：帖子必须留在主栈里，帖内双栏与全屏看图才能拿到真实窗口宽度。
+    val openThread: (Destination.Thread) -> Unit = remember(navigator, context, kitScope) {
         { route ->
-            val kitActivity = if (!supportsPane && canLaunchWithKit(route.threadId)) context.findActivity() else null
+            val kitActivity = if (!isWide && canLaunchWithKit(route.threadId)) context.findActivity() else null
             if (kitActivity != null) {
                 kitScope.launch {
                     if (!tryLaunchWithKit(kitActivity, route)) navigator.navigate(route)
                 }
-            } else if (supportsPane) {
-                lastThread = route
-                // miuix-nav 要求栈内 key 唯一：切换帖子先回到空根，再压入新值。
-                while (paneBackStack.size > 1) paneBackStack.removeAt(paneBackStack.lastIndex)
-                paneBackStack.add(route)
             } else {
                 navigator.navigate(route)
             }
-        }
-    }
-
-    // 右栏收起：帖子页写入 AppResultBus 的结果与左侧共享，这里只需通知列表重新消费。
-    LaunchedEffect(paneOpen) {
-        if (supportsSupportingPane && !paneOpen) ThreadResultSignal.notifyChanged()
-    }
-
-    // 转到窄屏（旋转/分屏）：把右栏帖子交回根栈，别让它凭空消失。
-    LaunchedEffect(supportsSupportingPane) {
-        if (!supportsSupportingPane) {
-            if (paneOpen) {
-                lastThread?.let { navigator.navigate(it) }
-                while (paneBackStack.size > 1) paneBackStack.removeAt(paneBackStack.lastIndex)
-            }
-            lastThread = null
         }
     }
 
@@ -181,72 +152,21 @@ fun RootNavGraph(
     }
     SharedTransitionLayout {
         CompositionLocalProvider(LocalThreadOpener provides openThread) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .weight(if (paneOpen) 1f - SUPPORTING_PANE_FRACTION else 1f)
-                        .fillMaxHeight()
-                ) {
-                    NavDisplay(
-                        backStack = backStack,
-                        onBack = { navigator.navigateUp() },
-                        effects = NavDisplayEffects(
-                            // Expansion uses this only while moving; settled pages are unclipped.
-                            cornerClipRadius = navCornerClipRadius,
-                            cornerClipMode = NavCornerClipMode.All,
-                            backdropColor = MiuixTheme.colorScheme.surface,
-                        ),
-                    ) {
-                        allDestinations(
-                            navigator = navigator,
-                            settingsRepo = settingsRepo,
-                            isMainOnTop = { backStack.lastOrNull() is Destination.Main },
-                        )
-                    }
-                }
-
-                if (supportsSupportingPane) {
-                    if (paneOpen) {
-                        VerticalDivider(
-                            modifier = Modifier.fillMaxHeight(),
-                            thickness = 1.dp,
-                            color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.6f),
-                        )
-                    }
-                    // 右栏一直参与组合：宿主先挂上，点击时才能直接压栈；关闭时权重近似 0。
-                    Box(
-                        modifier = Modifier
-                            .weight(if (paneOpen) SUPPORTING_PANE_FRACTION else 0.0001f)
-                            .fillMaxHeight()
-                            .graphicsLayer { alpha = paneAlpha }
-                    ) {
-                        CompositionLocalProvider(LocalSharedElementsEnabled provides false) {
-                            BoxWithConstraints {
-                                val paneSizeClass = remember(maxWidth, maxHeight) {
-                                    WindowSizeClass.compute(
-                                        maxWidth.value.coerceAtLeast(1f),
-                                        maxHeight.value.coerceAtLeast(1f),
-                                    )
-                                }
-                                CompositionLocalProvider(LocalPaneWindowSizeClass provides paneSizeClass) {
-                                    NavDisplay(
-                                        backStack = paneBackStack,
-                                        onBack = { paneNavigator.navigateUp() },
-                                        effects = NavDisplayEffects(
-                                            // The pane is an interior surface, not the full screen, so the
-                                            // official rule keeps its moving frame square: screen-corner
-                                            // clipping is reserved for full-window hosts.
-                                            cornerClipMode = NavCornerClipMode.All,
-                                            backdropColor = MiuixTheme.colorScheme.surface,
-                                        ),
-                                    ) {
-                                        allDestinations(paneNavigator, settingsRepo)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            NavDisplay(
+                backStack = backStack,
+                onBack = { navigator.navigateUp() },
+                effects = NavDisplayEffects(
+                    // Expansion uses this only while moving; settled pages are unclipped.
+                    cornerClipRadius = navCornerClipRadius,
+                    cornerClipMode = NavCornerClipMode.All,
+                    backdropColor = MiuixTheme.colorScheme.surface,
+                ),
+            ) {
+                allDestinations(
+                    navigator = navigator,
+                    settingsRepo = settingsRepo,
+                    isMainOnTop = { backStack.lastOrNull() is Destination.Main },
+                )
             }
         }
     }

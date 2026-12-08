@@ -114,6 +114,8 @@ import com.huanchengfly.tieba.post.ui.page.forum.threadlist.ForumThreadListUiEve
 import com.huanchengfly.tieba.post.ui.page.forum.threadlist.ForumType
 import com.huanchengfly.tieba.post.ui.page.main.explore.createThreadClickListeners
 import com.huanchengfly.tieba.post.ui.page.photoview.PhotoViewActivity
+import com.huanchengfly.tieba.post.ui.page.reply.CommentInputSheet
+import com.huanchengfly.tieba.post.ui.page.reply.ReplyViewModel
 import com.huanchengfly.tieba.post.ui.page.search.SearchHistoryList
 import com.huanchengfly.tieba.post.ui.page.thread.ThreadLikeUiEvent
 import com.huanchengfly.tieba.post.ui.utils.rememberScrollOrientationConnection
@@ -328,14 +330,19 @@ fun ForumPage(
     val scrollBehavior = rememberMiuixPinnedScrollBehavior()
     val scrollOrientationConnection = rememberScrollOrientationConnection()
 
+    // 发主题贴：改为页面内状态驱动的浮层，不再压入横向导航栈（与帖子页 / 楼中楼同一套 CommentInputSheet）
+    var replyTarget by remember { mutableStateOf<Destination.Reply?>(null) }
+    var showReplySheet by rememberSaveable { mutableStateOf(false) }
+
     viewModel.uiEvent.collectUiEventWithLifecycle {
         val message = when (it) {
             is ForumUiEvent.AddThread -> when {
                 !loggedIn -> toastShort(R.string.title_not_logged_in)
 
-                it.forumId != null -> navigator.navigateDebounced(
-                    route = Destination.Reply(forumId = it.forumId, forumName, threadId = 0L)
-                )
+                it.forumId != null -> {
+                    replyTarget = Destination.Reply(forumId = it.forumId, forumName, threadId = 0L)
+                    showReplySheet = true
+                }
 
                 else -> getString(R.string.toast_add_thread_failed)
             }
@@ -698,6 +705,19 @@ fun ForumPage(
                     }
                 }
             }
+        }
+
+        // 发主题贴输入面板：OverlayBottomSheet 挂在当前页 MyScaffold 弹层里，底层页面保持不动。
+        replyTarget?.let { target ->
+            val replyViewModel: ReplyViewModel = hiltViewModel<ReplyViewModel, ReplyViewModel.Factory>(
+                key = "reply:${target.threadId}:${target.postId ?: 0L}:${target.subPostId ?: 0L}",
+            ) { it.create(target) }
+            CommentInputSheet(
+                show = showReplySheet,
+                params = target,
+                viewModel = replyViewModel,
+                onDismiss = { showReplySheet = false },
+            )
         }
 
     }

@@ -4,6 +4,7 @@ import com.huanchengfly.tieba.post.ui.miuix.AppIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
@@ -39,6 +40,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -50,6 +52,8 @@ import androidx.compose.ui.Modifier
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +78,7 @@ import com.huanchengfly.tieba.post.theme.TiebaLiteTheme
 import com.huanchengfly.tieba.post.ui.widgets.compose.PbContentRenderList
 import com.huanchengfly.tieba.post.ui.widgets.compose.PbContentText
 import com.huanchengfly.tieba.post.ui.common.LocalAnimatedVisibilityScope
+import com.huanchengfly.tieba.post.ui.common.LocalMediaMaxHeight
 import com.huanchengfly.tieba.post.ui.common.LocalSharedTransitionScope
 import com.huanchengfly.tieba.post.ui.common.theme.compose.onNotNull
 import com.huanchengfly.tieba.post.ui.miuix.SquircleCornerRadius
@@ -121,9 +126,9 @@ import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRowDefaults
-import top.yukonga.miuix.kmp.squircle.squircleBackground
 import com.huanchengfly.tieba.post.ui.common.currentAppNavigator
 
 sealed class Type(val key: String) {
@@ -475,91 +480,117 @@ fun StateScreenScope.ThreadTwoPaneContent(
         coroutineScope.launch { leftScrollState.animateScrollTo(0) }
     }
 
+    // 左栏配图限高：不超过视口高度的 55%，超出部分裁剪（澎湃OS 大屏规范：配图高度需限制占屏比）。
+    val mediaMaxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.55f
+    // 右栏在 expansion() 展开初期轻量渐显，避免容器宽度尚未撑开时两栏文本瞬时重排闪烁。
+    val replyPaneAlpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        replyPaneAlpha.animateTo(1f, tween(180))
+    }
+
+    // 顶栏渐进模糊：外层 Row 不能吃掉顶栏内边距——否则两个滚动容器会被裁在 Row 顶边，
+    // 内容滚不进 GlassTopAppBar 的 barBackdrop 采样区，只剩一条硬切线。顶栏内边距下放到各自的
+    // 滚动内容里（初始内容仍在顶栏下方，滚动时内容从顶栏下面穿过并被渐进模糊）。
     Row(
         modifier = modifier
             .fillMaxSize()
             .padding(
-                top = contentPadding.calculateTopPadding(),
                 start = 16.dp,
                 end = 16.dp,
             ),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .weight(0.42f)
-                .fillMaxHeight()
-                .overScrollVertical()
-                .verticalScroll(leftScrollState)
-                .padding(top = 12.dp, bottom = contentPadding.calculateBottomPadding()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val firstPost = state.firstPost
-            val transitionActive = LocalSharedTransitionScope.current?.isTransitionActive == true
-            if (previewThread == null) {
-                firstPost?.let { post ->
-                    PostCardItem(
-                        viewModel = viewModel,
-                        post = post,
-                        localUid = localUid,
-                        collectPid = collectPid,
-                        sharedCardKey = state.thread?.id,
-                    )
-                }
-            } else {
-                val showLoadedPost = firstPost != null && !transitionActive
-                Crossfade(
-                    targetState = showLoadedPost,
-                    modifier = Modifier.animateContentSize(),
-                    animationSpec = tween(200),
-                    label = "first-post-pane",
-                ) { showReal ->
-                    if (showReal && firstPost != null) {
-                        PostCardItem(
-                            viewModel = viewModel,
-                            post = firstPost,
-                            localUid = localUid,
-                            collectPid = collectPid,
-                            sharedCardKey = state.thread?.id,
-                        )
+        Box(modifier = Modifier.weight(0.42f).fillMaxHeight()) {
+            CompositionLocalProvider(LocalMediaMaxHeight provides mediaMaxHeight) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .overScrollVertical()
+                        .verticalScroll(leftScrollState)
+                        .padding(
+                            top = contentPadding.calculateTopPadding() + 12.dp,
+                            bottom = contentPadding.calculateBottomPadding(),
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val firstPost = state.firstPost
+                    val transitionActive = LocalSharedTransitionScope.current?.isTransitionActive == true
+                    if (previewThread == null) {
+                        firstPost?.let { post ->
+                            PostCardItem(
+                                viewModel = viewModel,
+                                post = post,
+                                localUid = localUid,
+                                collectPid = collectPid,
+                                sharedCardKey = state.thread?.id,
+                            )
+                        }
                     } else {
-                        PreviewFirstPostCard(
-                            thread = previewThread,
-                            sharedCardKey = if (showLoadedPost) null else previewThread.id,
-                        )
+                        val showLoadedPost = firstPost != null && !transitionActive
+                        Crossfade(
+                            targetState = showLoadedPost,
+                            modifier = Modifier.animateContentSize(),
+                            animationSpec = tween(200),
+                            label = "first-post-pane",
+                        ) { showReal ->
+                            if (showReal && firstPost != null) {
+                                PostCardItem(
+                                    viewModel = viewModel,
+                                    post = firstPost,
+                                    localUid = localUid,
+                                    collectPid = collectPid,
+                                    sharedCardKey = state.thread?.id,
+                                )
+                            } else {
+                                PreviewFirstPostCard(
+                                    thread = previewThread,
+                                    sharedCardKey = if (showLoadedPost) null else previewThread.id,
+                                )
+                            }
+                        }
                     }
-                }
-            }
 
-            if (firstPost != null && !transitionActive) {
-                state.thread?.originThreadInfo?.let { info ->
-                    OriginThreadCard(originThreadInfo = info) {
-                        val threadId = info.item.tid.toLong()
-                        openThread(Thread(threadId, forumId = info.get { fid }))
+                    if (firstPost != null && !transitionActive) {
+                        state.thread?.originThreadInfo?.let { info ->
+                            OriginThreadCard(originThreadInfo = info) {
+                                val threadId = info.item.tid.toLong()
+                                openThread(Thread(threadId, forumId = info.get { fid }))
+                            }
+                        }
+
+                        state.thread?.pollInfo?.let { pollInfo ->
+                            ThreadPoll(
+                                info = pollInfo,
+                                onPull = viewModel::requestPollPost.takeIf { localUid != null },
+                            )
+                        }
                     }
-                }
-
-                state.thread?.pollInfo?.let { pollInfo ->
-                    ThreadPoll(
-                        info = pollInfo,
-                        onPull = viewModel::requestPollPost.takeIf { localUid != null },
-                    )
                 }
             }
         }
 
         VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(
+                    top = contentPadding.calculateTopPadding() + 8.dp,
+                    bottom = contentPadding.calculateBottomPadding(),
+                ),
             thickness = 1.dp,
             color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.6f),
         )
 
-        Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
+        Box(
+            modifier = Modifier
+                .weight(0.58f)
+                .fillMaxHeight()
+                .graphicsLayer { alpha = replyPaneAlpha.value }
+        ) {
             SwipeUpLazyLoadColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = replyListState,
                 contentPadding = PaddingValues(
-                    top = 12.dp,
+                    top = contentPadding.calculateTopPadding() + 12.dp,
                     bottom = contentPadding.calculateBottomPadding(),
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -898,28 +929,43 @@ fun ThreadHeader(
     }
 }
 
-/** 回复数胶囊：与正序/倒序同款悬浮胶囊，文字居中，随主题色变化。 */
+/** 回复数胶囊：与顶栏吧名胶囊同款玻璃材质（GlassFloatingToolbar）。
+ *  这一行位于被页面捕获的列表内部，采样页面捕获会 RenderNode 自引用；玻璃改采胶囊正下方
+ *  录制的页面底色静态底片——行内位置背后本来就是页面底色，像素与页面捕获在此处一致。 */
 @Composable
 private fun ReplyCountPill(
     count: Int,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .height(32.dp)
-            .squircleBackground(
-                color = MiuixTheme.colorScheme.secondaryVariant,
-                cornerRadius = 16.dp,
-            )
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.title_thread_header, count.toString()),
-            style = MiuixTheme.textStyles.subtitle,
-            color = MiuixTheme.colorScheme.onSecondaryVariant,
-            maxLines = 1,
+    val pillBase = MaterialTheme.colorScheme.surface
+    val pillBackdrop = rememberLayerBackdrop { drawRect(pillBase) }
+    Box(modifier = modifier) {
+        // 录制方是玻璃的兄弟且先绘制，互不包含；按胶囊轮廓裁剪，避免四角露出方形底色。
+        Spacer(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(CircleShape)
+                .background(pillBase)
+                .layerBackdrop(pillBackdrop),
         )
+        GlassFloatingToolbar(
+            backdrop = pillBackdrop,
+            outSidePadding = PaddingValues(0.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.title_thread_header, count.toString()),
+                    style = MiuixTheme.textStyles.subtitle,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 @NonRestartableComposable
