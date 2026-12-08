@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,17 +34,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.window.core.layout.WindowSizeClass
-import com.huanchengfly.tieba.post.LocalWindowAdaptiveInfo
 import com.huanchengfly.tieba.post.R
 import com.huanchengfly.tieba.post.api.ClientVersion
 import com.huanchengfly.tieba.post.navigateDebounced
-import com.huanchengfly.tieba.post.ui.common.theme.compose.onCase
 import com.huanchengfly.tieba.post.ui.common.theme.compose.onNotNull
 import com.huanchengfly.tieba.post.ui.miuix.GlassTopBarScrollIcon
 import com.huanchengfly.tieba.post.ui.miuix.LocalLiquidGlassBackdrop
 import com.huanchengfly.tieba.post.ui.miuix.miuixLayerBackdrop
-import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixBarBackdrop
+import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixScaffoldBackdrop
 import com.huanchengfly.tieba.post.ui.page.Destination
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsIconColors
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsIconTile
@@ -64,6 +62,7 @@ import com.huanchengfly.tieba.post.utils.LocalAccount
 import com.huanchengfly.tieba.post.utils.StringUtil
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
 // Miuix Text defaults to the Miuix main style; aliased to coexist with the material3 Text
 // used inside the TopAppBarPaged title slot (which relies on the bar-provided title style).
@@ -286,12 +285,10 @@ private fun MenuRow(
 fun UserPage(viewModel: UserViewModel = viewModel()) {
     val navigator = currentAppNavigator
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
-    val windowSizeClass = LocalWindowAdaptiveInfo.current.windowSizeClass
-    val isWindowHeightExpanded = windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_EXPANDED_LOWER_BOUND)
-    // Same dual-path top bar blur as the Home/Explore tabs: Miuix progressive blur when the
-    // device can render it (API 33+ and the AGSL probe passes), plain opaque bar otherwise —
-    // `rememberMiuixBarBackdrop` returns null and the bar fills with surface color.
-    val barBackdrop = rememberMiuixBarBackdrop()
+    // 与动态页/消息页同一条渐进模糊链：Scaffold 的全屏捕获（跨导航重建仍然有效）+
+    // MiuixScrollBehavior 驱动顶栏 band 的 contentOffset ramp 与回弹玻璃。
+    val barBackdrop = rememberMiuixScaffoldBackdrop()
+    val scrollBehavior = MiuixScrollBehavior()
     val scrollState = rememberScrollState()
 
     MyScaffold(
@@ -311,7 +308,9 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                     )
                 },
                 titleHorizontalAlignment = Alignment.CenterHorizontally,
+                scrollBehavior = scrollBehavior,
                 // 官方 isContentScrolled 语义：竖排滚动容器的偏移量作为 band 淡入信号
+                // （scrollBehavior 的 offset ramp 之外的兜底信号）
                 canScrollBackward = { scrollState.value > 0 },
                 // Counterweight matching the end action (40 dp button + 4 dp end padding) so the
                 // centered title stays on the true screen center like the reference design.
@@ -341,6 +340,8 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
         // pull-to-refresh container, which offsets its content while the user drags. A capture
         // nested inside them records the undisplaced layout, so the bar's blur keeps showing the
         // content at its old offset — the ghosted/duplicated header seen while pulling 我的.
+        // `barBackdrop` 现在是 MyScaffold 的全屏捕获（它自己包住滚动与下拉容器），这里的捕获
+        // 因 ProvideRecordingBackdrop 变成 no-op，只在换回页面自建 backdrop 时才需要。
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -354,7 +355,13 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .onCase(!isWindowHeightExpanded) { Modifier.overScrollVertical().verticalScroll(scrollState) }
+                        // 官方 pageScrollModifiers 顺序：overScroll 外、nestedScroll 内
+                        // （反了会让回弹先吃掉顶部下拉，顶栏模糊带闪没）。
+                        .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        // 滚动必须始终生效：旧代码在窗口足够高时跳过 verticalScroll，
+                        // scrollState.value 恒 0，顶栏渐进模糊永远点不亮。
+                        .verticalScroll(scrollState)
                         .padding(contentPaddings)
                         .padding(horizontal = UserPageHorizontalPadding)
                 ) {
@@ -455,9 +462,8 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                         )
                     }
 
-                    if (isWindowHeightExpanded) {
-                        Spacer(modifier = Modifier.weight(0.9f))
-                    }
+                    // 列表现在始终可滚动，剩余空间本来就在底部，不需要再用 weight 撑开
+                    // （scrollable Column 里 weight 拿不到有界高度）。
                     Spacer(modifier = Modifier.height(12.dp))
                 }
             }

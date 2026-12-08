@@ -66,6 +66,13 @@
 # Keep setting classes for SettingsSaver
 -keep class com.huanchengfly.tieba.post.ui.models.settings.* { *; }
 
+# SettingsSaver 用 kotlin-reflect（KClass.memberFunctions）读 @Metadata 来找 copy()，
+# 而元数据里的类型是按「原始类名」加载的（kotlin.reflect.jvm.internal.ConvertFromMetadataKt.loadKClass）。
+# HmTime 是 SignConfig.autoSignTime 的属性类型，一旦被 R8 改名，release 包首次反射就会抛
+# "Class not found: com/huanchengfly/tieba/post/utils/HmTime" 直接崩溃（debug 包不受影响）。
+# 同类风险只存在于「settings 包外、且作为属性/父类型出现在元数据里」的类型；目前仅 HmTime 一个。
+-keep class com.huanchengfly.tieba.post.utils.HmTime { *; }
+
 # Keep navigation destination
 -keep public class * extends com.huanchengfly.tieba.post.ui.page.Destination
 

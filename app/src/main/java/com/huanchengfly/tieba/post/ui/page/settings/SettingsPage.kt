@@ -183,7 +183,6 @@ fun SettingsPage(navigator: AppNavigator) {
     val backdrop = rememberMiuixBarBackdrop()
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
-    val focusManager = LocalFocusManager.current
     val settingsGroups = remember(account != null) {
         listOf(
             listOf(
@@ -251,7 +250,7 @@ fun SettingsPage(navigator: AppNavigator) {
             ),
         )
     }
-    val normalizedQuery = searchQuery.trim().lowercase().filterNot { it.isWhitespace() }
+    val normalizedQuery = normalizeSettingsSearchQuery(searchQuery)
     val visibleGroups = mutableListOf<List<SettingsEntry>>()
     for (group in settingsGroups) {
         val matchingEntries = mutableListOf<SettingsEntry>()
@@ -264,17 +263,7 @@ fun SettingsPage(navigator: AppNavigator) {
         if (matchingEntries.isNotEmpty()) visibleGroups += matchingEntries
     }
     // 真实搜索：全量索引（含子页设置项）+ 模糊匹配（子串 / 别名 / 跳字子序列），按命中强度排序。
-    val searchResults: List<SettingsSearchItem> = if (normalizedQuery.isEmpty()) {
-        emptyList()
-    } else {
-        settingsSearchIndex
-            .mapNotNull { item ->
-                val rank = settingsSearchRank(normalizedQuery, stringResource(item.titleRes), item.keywords)
-                if (rank == Int.MAX_VALUE) null else item to rank
-            }
-            .sortedBy { it.second }
-            .map { it.first }
-    }
+    val searchResults = rememberSettingsSearchResults(normalizedQuery)
 
     MiuixScaffold(
         topBar = {
@@ -286,44 +275,13 @@ fun SettingsPage(navigator: AppNavigator) {
                 bottomContent = {
                     // Pinned inside the official top bar: it stays visible while the large title
                     // collapses and shares the same progressive-blur band as the rest of the bar.
-                    SearchBar(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        insideMargin = DpSize(16.dp, 0.dp),
+                    SettingsSearchBar(
+                        backdrop = backdrop,
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
                         expanded = searchExpanded,
                         onExpandedChange = { searchExpanded = it },
-                        inputField = {
-                            // 官方搜索胶囊材质（GlassSearchOverlay 同款）：glass 采样页面
-                            // backdrop（与顶栏模糊带同源），描边/阴影取搜索胶囊 Defaults；
-                            // 输入框底色透明，让玻璃模糊透出来。不支持 shader 时回退实底。
-                            val pillShape = remember { GlassShape(SearchBarDefaults.InputFieldMinHeight / 2) }
-                            InputField(
-                                modifier = if (backdrop != null) {
-                                    Modifier
-                                        .glassShadow(pillShape, GlassSearchOverlayDefaults.shadow(), 1f)
-                                        .glass(
-                                            backdrop = backdrop,
-                                            shape = pillShape,
-                                            material = GlassSearchOverlayDefaults.material(),
-                                            stroke = GlassSearchOverlayDefaults.stroke(),
-                                            shading = false,
-                                        )
-                                } else {
-                                    Modifier
-                                },
-                                color = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainerHigh,
-                                query = searchQuery,
-                                onQueryChange = { searchQuery = it },
-                                onSearch = { focusManager.clearFocus() },
-                                expanded = searchExpanded,
-                                onExpandedChange = { searchExpanded = it },
-                                label = stringResource(R.string.hint_search_settings),
-                            )
-                        },
-                    ) {
-                        // Results replace the settings list below instead of expanding the bar.
-                    }
+                    )
                 },
             )
         },
@@ -492,6 +450,81 @@ internal fun SettingsTopBar(
         navigationIcon = { BackIconButton(onBack = onBack) },
         bottomContent = bottomContent,
     )
+}
+
+/** 查询词归一化：去首尾空白、转小写、去掉内部空白，供 [rememberSettingsSearchResults] 匹配。 */
+internal fun normalizeSettingsSearchQuery(query: String): String =
+    query.trim().lowercase().filterNot { it.isWhitespace() }
+
+/**
+ * 按归一化查询词对 [settingsSearchIndex] 做模糊匹配（子串 / 别名 / 跳字子序列），按命中强度排序；
+ * 空查询返回空列表。手机设置首页与平板设置左栏共用同一份结果，避免两套匹配逻辑。
+ */
+@Composable
+internal fun rememberSettingsSearchResults(normalizedQuery: String): List<SettingsSearchItem> {
+    if (normalizedQuery.isEmpty()) return emptyList()
+    return settingsSearchIndex
+        .mapNotNull { item ->
+            val rank = settingsSearchRank(normalizedQuery, stringResource(item.titleRes), item.keywords)
+            if (rank == Int.MAX_VALUE) null else item to rank
+        }
+        .sortedBy { it.second }
+        .map { it.first }
+}
+
+/**
+ * 设置搜索胶囊：官方 [SearchBar] + 玻璃材质 [InputField]。
+ *
+ * 手机设置首页与平板设置左栏共用（都挂在 [SettingsTopBar] 的 `bottomContent` 里，与顶栏模糊带同源）。
+ * 结果列表由调用方渲染在页面列表里，而不是展开搜索栏自己的 content 槽。
+ */
+@Composable
+internal fun SettingsSearchBar(
+    backdrop: LayerBackdrop?,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+    SearchBar(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+        insideMargin = DpSize(16.dp, 0.dp),
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        inputField = {
+            // 官方搜索胶囊材质（GlassSearchOverlay 同款）：glass 采样页面 backdrop（与顶栏模糊带同源），
+            // 描边/阴影取搜索胶囊 Defaults；输入框底色透明，让玻璃模糊透出来。不支持 shader 时回退实底。
+            val pillShape = remember { GlassShape(SearchBarDefaults.InputFieldMinHeight / 2) }
+            InputField(
+                modifier = if (backdrop != null) {
+                    Modifier
+                        .glassShadow(pillShape, GlassSearchOverlayDefaults.shadow(), 1f)
+                        .glass(
+                            backdrop = backdrop,
+                            shape = pillShape,
+                            material = GlassSearchOverlayDefaults.material(),
+                            stroke = GlassSearchOverlayDefaults.stroke(),
+                            shading = false,
+                        )
+                } else {
+                    Modifier
+                },
+                color = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainerHigh,
+                query = query,
+                onQueryChange = onQueryChange,
+                onSearch = { focusManager.clearFocus() },
+                expanded = expanded,
+                onExpandedChange = onExpandedChange,
+                label = stringResource(R.string.hint_search_settings),
+            )
+        },
+    ) {
+        // Results replace the settings list below instead of expanding the bar.
+    }
 }
 
 /** 顶栏返回钮：在 `GlassTopAppBar` 内部按官方方式使用玻璃按钮。 */

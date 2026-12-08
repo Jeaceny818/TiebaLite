@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -35,11 +36,14 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.huanchengfly.tieba.post.LocalUISettings
 import com.huanchengfly.tieba.post.R
+import com.huanchengfly.tieba.post.navigateDebounced
 import com.huanchengfly.tieba.post.plus
 import com.huanchengfly.tieba.post.repository.user.SettingsRepository
 import com.huanchengfly.tieba.post.ui.miuix.miuixLayerBackdrop
@@ -58,6 +62,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
 
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -158,6 +163,31 @@ internal enum class TabletSettingsDest(
     StickyHeader(R.string.settings_group_tablet_appearance, R.string.title_settings_sticky_header, AppIcons.Tune, SettingsIconColors.Teal, inList = false),
 }
 
+/**
+ * 搜索结果路由 → 右栏目标。
+ *
+ * 两栏模式下点搜索结果**不推全屏路由**，而是切右栏 [TabletSettingsScreen] 的 `selected` 状态；
+ * 右栏没有对应面板的路由（如日志查看器）返回 null，由调用方回退成整页导航。
+ * */
+private fun routeToTabletDest(route: Any): TabletSettingsDest? = when (route) {
+    Destination.SettingsPage.AccountManage -> TabletSettingsDest.AccountManage
+    Destination.SettingsPage.OKSign -> TabletSettingsDest.OKSign
+    Destination.SettingsPage.BlockSettings -> TabletSettingsDest.BlockSettings
+    Destination.SettingsPage.UI -> TabletSettingsDest.UI
+    Destination.SettingsPage.Habit -> TabletSettingsDest.Habit
+    Destination.SettingsPage.Privacy -> TabletSettingsDest.Privacy
+    Destination.SettingsPage.More -> TabletSettingsDest.More
+    Destination.SettingsPage.About -> TabletSettingsDest.About
+    Destination.SettingsPage.WorkInfo -> TabletSettingsDest.WorkInfo
+    Destination.SettingsPage.ForumBlockList -> TabletSettingsDest.ForumBlockList
+    Destination.SettingsPage.UserBlockList -> TabletSettingsDest.UserBlockList
+    Destination.SettingsPage.KeywordBlockList -> TabletSettingsDest.KeywordBlockList
+    Destination.SettingsPage.DislikedForums -> TabletSettingsDest.DislikedForums
+    Destination.SettingsPage.AppFont -> TabletSettingsDest.AppFont
+    Destination.SettingsPage.StickyHeader -> TabletSettingsDest.StickyHeader
+    else -> null
+}
+
 @Composable
 fun TabletSettingsScreen(
     navigator: AppNavigator,
@@ -165,6 +195,12 @@ fun TabletSettingsScreen(
 ) {
     // 选中项只改状态，不导航；旋转/重建后保留选中项。
     var selected by rememberSaveable { mutableStateOf(TabletSettingsDest.AccountManage) }
+    // 左栏搜索：胶囊固定在顶栏 bottomContent 里，结果渲染在左栏列表中（与手机设置首页同一套）。
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val normalizedQuery = normalizeSettingsSearchQuery(searchQuery)
+    val searchResults = rememberSettingsSearchResults(normalizedQuery)
     // 只列一级入口：二级入口在父页里（父页在面板模式下会把右栏切过去），不在左栏重复。
     val groups = remember { TabletSettingsDest.entries.filter { it.inList }.groupBy { it.groupRes } }
     val leftListState = rememberLazyListState()
@@ -197,38 +233,106 @@ fun TabletSettingsScreen(
                             title = stringResource(R.string.title_settings),
                             backdrop = paneBackdrop,
                             scrollBehavior = paneScrollBehavior,
+                            bottomContent = {
+                                // 与手机设置首页同一颗玻璃搜索胶囊：钉在顶栏里，与模糊带同源。
+                                SettingsSearchBar(
+                                    backdrop = paneBackdrop,
+                                    query = searchQuery,
+                                    onQueryChange = { searchQuery = it },
+                                    expanded = searchExpanded,
+                                    onExpandedChange = { searchExpanded = it },
+                                )
+                            },
                         )
                     },
                 ) { contentPadding ->
-                    LazyColumn(
-                        state = leftListState,
+                    // 捕获层必须挂在**静态**容器上（与 SettingsPage / MyScaffold 同构）：录制节点若落在
+                    // 滚动/回弹位移节点内部，backdrop 里的内容是不含位移的那一帧，而顶栏 band 按当前
+                    // 坐标采样，顶栏就只剩一层实底白、渐进模糊整条失效。表面色也画在捕获内，避免模糊
+                    // 采样到透明区域。Box 只负责捕获，列表自己带滚动/回弹。
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .overScrollVertical(onOffsetChanged = { paneScrollBehavior.state.overscrollOffset = it })
-                            .nestedScroll(paneScrollBehavior.nestedScrollConnection)
-                            .miuixLayerBackdrop(paneBackdrop),
-                        contentPadding = contentPadding + PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .miuixLayerBackdrop(paneBackdrop)
+                            .background(colors.surface),
                     ) {
-                        groups.forEach { (groupRes, dests) ->
-                            item(key = "group_$groupRes") {
-                                Column {
-                                    SmallTitle(text = stringResource(groupRes))
+                        LazyColumn(
+                            state = leftListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                // 官方 pageScrollModifiers 顺序：overScroll 在外、nestedScroll 在内。
+                                .overScrollVertical(onOffsetChanged = { paneScrollBehavior.state.overscrollOffset = it })
+                                .nestedScroll(paneScrollBehavior.nestedScrollConnection),
+                            contentPadding = contentPadding + PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (normalizedQuery.isEmpty()) {
+                                groups.forEach { (groupRes, dests) ->
+                                    item(key = "group_$groupRes") {
+                                        Column {
+                                            SmallTitle(text = stringResource(groupRes))
+                                            Card(insideMargin = PaddingValues(0.dp)) {
+                                                dests.forEach { dest ->
+                                                    ArrowPreference(
+                                                        title = stringResource(dest.titleRes),
+                                                        startAction = {
+                                                            SettingsIconTile(
+                                                                icon = dest.icon,
+                                                                color = dest.color,
+                                                                modifier = Modifier.padding(end = TabletSettingsIconEndPadding),
+                                                            )
+                                                        },
+                                                        holdDownState = dest === selected.listHighlight(),
+                                                        onClick = { selected = dest },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (searchResults.isNotEmpty()) {
+                                item(key = "tablet_settings_search_results") {
                                     Card(insideMargin = PaddingValues(0.dp)) {
-                                        dests.forEach { dest ->
+                                        searchResults.forEach { item ->
                                             ArrowPreference(
-                                                title = stringResource(dest.titleRes),
+                                                title = stringResource(item.titleRes),
+                                                summary = stringResource(item.parentTitleRes),
                                                 startAction = {
                                                     SettingsIconTile(
-                                                        icon = dest.icon,
-                                                        color = dest.color,
+                                                        icon = item.icon,
+                                                        color = item.iconColor,
                                                         modifier = Modifier.padding(end = TabletSettingsIconEndPadding),
                                                     )
                                                 },
-                                                holdDownState = dest === selected.listHighlight(),
-                                                onClick = { selected = dest },
+                                                onClick = {
+                                                    val dest = routeToTabletDest(item.route)
+                                                    if (dest != null) {
+                                                        // 两栏：切右栏面板，不推全屏路由；收起搜索并收键盘。
+                                                        selected = dest
+                                                        searchExpanded = false
+                                                        focusManager.clearFocus()
+                                                    } else {
+                                                        navigator.navigateDebounced(item.route)
+                                                    }
+                                                },
                                             )
                                         }
+                                    }
+                                }
+                            } else {
+                                item(key = "tablet_settings_search_no_results") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 64.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_search_no_results),
+                                            style = MiuixTheme.textStyles.body1,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            textAlign = TextAlign.Center,
+                                        )
                                     }
                                 }
                             }
