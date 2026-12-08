@@ -333,8 +333,8 @@ fun TopAppBarPaged(
      * 传值时改用自绘的 [MiuixProgressiveBlurBar]（官方几何/scrim 同构），带高按传入值钳制。
      *
      * 用途：官方顶栏的前景是空的时候（本 wrapper 把标题/按钮叠在自己的 Column 里），
-     * 带会塌到只剩状态栏；页面显式传 [MiuixTopBarBlurBandBaseline] 即可与动态页等高。
-     * 带按固定约束独立测量，**不改栏高、不改 Scaffold innerPadding**。
+     * 带会塌到只剩状态栏；页面显式传入「状态栏 + 52dp 行 → (前景+20dp)×1.2」这条基线即可与
+     * 动态页等高。带按固定约束独立测量，**不改栏高、不改 Scaffold innerPadding**。
      */
     blurBandHeight: Dp? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,

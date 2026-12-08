@@ -59,9 +59,7 @@ import com.huanchengfly.tieba.post.utils.StringUtil
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
-// Miuix Text defaults to the Miuix main style; aliased to coexist with any material3 Text
-// imported into this file.
-import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -91,14 +89,14 @@ private fun UserHeaderPlaceholder(modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MiuixText(
+                Text(
                     text = "",
                     style = MiuixTheme.textStyles.title2,
                     modifier = Modifier
                         .fillMaxWidth()
                         .placeholder(),
                 )
-                MiuixText(
+                Text(
                     text = "",
                     style = MiuixTheme.textStyles.footnote1,
                     modifier = Modifier
@@ -153,7 +151,7 @@ private fun UserHeader(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                MiuixText(
+                Text(
                     text = userName,
                     style = MiuixTheme.textStyles.title2,
                     fontWeight = FontWeight.Medium,
@@ -161,7 +159,7 @@ private fun UserHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                MiuixText(
+                Text(
                     text = "UID $uid",
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -228,11 +226,11 @@ private fun RowScope.StatCardItem(title: String, stat: String?, modifier: Modifi
         modifier = modifier.weight(1f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        MiuixText(text = stat ?: 0.toString(), style = MiuixTheme.textStyles.title2)
+        Text(text = stat ?: 0.toString(), style = MiuixTheme.textStyles.title2)
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        MiuixText(
+        Text(
             text = title,
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -289,7 +287,6 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
 
     MyScaffold(
         modifier = Modifier.fillMaxSize(),
-        useMD2Layout = true,
         topBar = {
             // 两个玻璃面都采样 Scaffold 的全屏捕获，必须在 topBar 槽内读：MyScaffold 在 Miuix
             // Scaffold 外层提供 LocalLiquidGlassBackdrop，页面正文里读出来恒为 null。
@@ -297,10 +294,13 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
             // 官方 isContentScrolled 语义：竖排滚动容器的偏移量作为 band 淡入信号
             // （scrollBehavior 的 offset ramp 之外的兜底信号）。
             val contentScrolled by remember { derivedStateOf { scrollState.value > 0 } }
-            val hideTitle = LocalMainTopBarTitleHidden.current
 
             GlassTopAppBar(
-                title = if (hideTitle) "" else stringResource(R.string.my_page_title),
+                title = if (LocalMainTopBarTitleHidden.current) {
+                    ""
+                } else {
+                    stringResource(R.string.my_page_title)
+                },
                 isContentScrolled = contentScrolled,
                 expandable = false,
                 progressiveBlur = true,
@@ -352,41 +352,49 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                     .padding(horizontal = UserPageHorizontalPadding)
             ) {
                 Spacer(modifier = Modifier.height(8.dp))
-                if (account != null) {
-                    UserHeader(
-                        modifier = Modifier.clickable {
-                            navigator.navigateDebounced(Destination.UserProfile(uid = account.uid))
-                        },
-                        userName = account.nickname ?: account.name,
-                        avatar = remember { StringUtil.getAvatarUrl(account.portrait) },
-                        uid = account.uid,
-                    )
-                } else if (isLoading) {
-                    UserHeaderPlaceholder()
-                } else {
-                    LoginTipCard(onClick = { navigator.navigateDebounced(Destination.Login) })
-                }
+                // 头部与统计卡共用同一组 account / isLoading 条件，合成一个 when：
+                // 已登录 / 加载中 / 未登录三条分支各自产出同一棵 Compose 子树。
+                when {
+                    account != null -> {
+                        UserHeader(
+                            modifier = Modifier.clickable {
+                                navigator.navigateDebounced(Destination.UserProfile(uid = account.uid))
+                            },
+                            userName = account.nickname ?: account.name,
+                            // portrait 必须做 key：换号后头像 URL 不能沿用上一账号的缓存
+                            avatar = remember(account.portrait) {
+                                StringUtil.getAvatarUrl(account.portrait)
+                            },
+                            uid = account.uid,
+                        )
 
-                if (account != null) {
-                    StatCard(
-                        modifier = Modifier.padding(top = 8.dp),
-                        posts = account.posts,
-                        fans = account.fans,
-                        concerned = account.concerned,
-                        onPostsClick = {
-                            navigator.navigateDebounced(
-                                Destination.UserProfile(uid = account.uid, showPostsTab = true)
-                            )
-                        },
-                        onFansClick = {
-                            navigator.navigateDebounced(Destination.UserFansList(uid = account.uid))
-                        },
-                        onFollowClick = {
-                            navigator.navigateDebounced(Destination.UserFollowList(uid = account.uid))
-                        },
-                    )
-                } else if (isLoading) {
-                    StatCardPlaceholder(modifier = Modifier.padding(top = 8.dp))
+                        StatCard(
+                            modifier = Modifier.padding(top = 8.dp),
+                            posts = account.posts,
+                            fans = account.fans,
+                            concerned = account.concerned,
+                            onPostsClick = {
+                                navigator.navigateDebounced(
+                                    Destination.UserProfile(uid = account.uid, showPostsTab = true)
+                                )
+                            },
+                            onFansClick = {
+                                navigator.navigateDebounced(Destination.UserFansList(uid = account.uid))
+                            },
+                            onFollowClick = {
+                                navigator.navigateDebounced(Destination.UserFollowList(uid = account.uid))
+                            },
+                        )
+                    }
+
+                    isLoading -> {
+                        UserHeaderPlaceholder()
+                        StatCardPlaceholder(modifier = Modifier.padding(top = 8.dp))
+                    }
+
+                    else -> {
+                        LoginTipCard(onClick = { navigator.navigateDebounced(Destination.Login) })
+                    }
                 }
 
                 SmallTitle(text = stringResource(R.string.my_section_content))
@@ -422,7 +430,7 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                         iconColor = SettingsIconColors.Green,
                         text = stringResource(id = R.string.title_oksign),
                         enabled = account != null,
-                        onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.OKSign) },
+                        onClick = { navigator.navigateDebounced(Destination.SettingsPage.OKSign) },
                     )
                 }
 
@@ -434,7 +442,7 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                         text = stringResource(id = R.string.title_account_manage),
                         onClick = {
                             if (account != null) {
-                                navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.AccountManage)
+                                navigator.navigateDebounced(Destination.SettingsPage.AccountManage)
                             } else {
                                 navigator.navigateDebounced(Destination.Login)
                             }
@@ -444,7 +452,7 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                         icon = SettingsTileIcons.About,
                         iconColor = SettingsIconColors.Blue,
                         text = stringResource(id = R.string.my_info_about),
-                        onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.About) },
+                        onClick = { navigator.navigateDebounced(Destination.SettingsPage.About) },
                     )
                 }
 
