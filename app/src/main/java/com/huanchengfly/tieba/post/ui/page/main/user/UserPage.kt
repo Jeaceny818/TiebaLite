@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,36 +39,31 @@ import com.huanchengfly.tieba.post.R
 import com.huanchengfly.tieba.post.api.ClientVersion
 import com.huanchengfly.tieba.post.navigateDebounced
 import com.huanchengfly.tieba.post.ui.common.theme.compose.onNotNull
-import com.huanchengfly.tieba.post.ui.miuix.GlassTopBarScrollIcon
 import com.huanchengfly.tieba.post.ui.miuix.LocalLiquidGlassBackdrop
-import com.huanchengfly.tieba.post.ui.miuix.miuixLayerBackdrop
-import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixScaffoldBackdrop
-import com.huanchengfly.tieba.post.ui.miuix.MiuixTopBarBlurBandBaseline
+import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixEnterAlwaysScrollBehavior
 import com.huanchengfly.tieba.post.ui.page.Destination
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsIconColors
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsIconTile
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsTileIcons
 import com.huanchengfly.tieba.post.ui.page.main.MainNavigationSuiteType.Companion.isFloatingNavigationBar
 import com.huanchengfly.tieba.post.ui.page.main.bottomNavigationPlaceholder
-import androidx.compose.ui.graphics.graphicsLayer
 import com.huanchengfly.tieba.post.ui.page.main.LocalMainTopBarTitleHidden
 import com.huanchengfly.tieba.post.ui.page.main.calculateMainNavigationSuiteType
 import com.huanchengfly.tieba.post.ui.widgets.compose.Avatar
-import com.huanchengfly.tieba.post.ui.widgets.compose.LocalTopBarScrolled
 import com.huanchengfly.tieba.post.ui.widgets.compose.MyScaffold
 import com.huanchengfly.tieba.post.ui.widgets.compose.PullToRefreshBox
-import com.huanchengfly.tieba.post.ui.widgets.compose.TopAppBarPaged
 import com.huanchengfly.tieba.post.ui.widgets.compose.placeholder
 import com.huanchengfly.tieba.post.utils.CuidUtils
 import com.huanchengfly.tieba.post.utils.LocalAccount
 import com.huanchengfly.tieba.post.utils.StringUtil
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-// Miuix Text defaults to the Miuix main style; aliased to coexist with the material3 Text
-// used inside the TopAppBarPaged title slot (which relies on the bar-provided title style).
+// Miuix Text defaults to the Miuix main style; aliased to coexist with any material3 Text
+// imported into this file.
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.huanchengfly.tieba.post.ui.common.currentAppNavigator
@@ -286,45 +282,39 @@ private fun MenuRow(
 fun UserPage(viewModel: UserViewModel = viewModel()) {
     val navigator = currentAppNavigator
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
-    // 与动态页/消息页同一条渐进模糊链：Scaffold 的全屏捕获（跨导航重建仍然有效）+
-    // MiuixScrollBehavior 驱动顶栏 band 的 contentOffset ramp 与回弹玻璃。
-    val barBackdrop = rememberMiuixScaffoldBackdrop()
-    val scrollBehavior = MiuixScrollBehavior()
+    // 与动态页完全同一条原生链：官方 GlassTopAppBar + enterAlways 滚动行为（heightOffsetLimit
+    // 从第 0 帧就钉 0，不依赖 wrapper 的 SideEffect 覆盖）驱动 band 的 contentOffset ramp 与回弹玻璃。
+    val scrollBehavior = rememberMiuixEnterAlwaysScrollBehavior()
     val scrollState = rememberScrollState()
 
     MyScaffold(
         modifier = Modifier.fillMaxSize(),
         useMD2Layout = true,
         topBar = {
-            TopAppBarPaged(
-                modifier = Modifier,
-                // 收起态的玻璃胶囊就是导航本体，居中标题会与它叠在一条线上，随胶囊展开淡出。
-                title = {
-                    val hideTitle = LocalMainTopBarTitleHidden.current
-                    MiuixText(
-                        text = stringResource(R.string.my_page_title),
-                        modifier = Modifier.graphicsLayer {
-                            alpha = if (hideTitle) 0f else 1f
-                        },
-                    )
-                },
-                titleHorizontalAlignment = Alignment.CenterHorizontally,
+            // 两个玻璃面都采样 Scaffold 的全屏捕获，必须在 topBar 槽内读：MyScaffold 在 Miuix
+            // Scaffold 外层提供 LocalLiquidGlassBackdrop，页面正文里读出来恒为 null。
+            val glassBackdrop = LocalLiquidGlassBackdrop.current
+            // 官方 isContentScrolled 语义：竖排滚动容器的偏移量作为 band 淡入信号
+            // （scrollBehavior 的 offset ramp 之外的兜底信号）。
+            val contentScrolled by remember { derivedStateOf { scrollState.value > 0 } }
+            val hideTitle = LocalMainTopBarTitleHidden.current
+
+            GlassTopAppBar(
+                title = if (hideTitle) "" else stringResource(R.string.my_page_title),
+                isContentScrolled = contentScrolled,
+                expandable = false,
+                progressiveBlur = true,
+                backdrop = glassBackdrop,
                 scrollBehavior = scrollBehavior,
-                // 官方 isContentScrolled 语义：竖排滚动容器的偏移量作为 band 淡入信号
-                // （scrollBehavior 的 offset ramp 之外的兜底信号）
-                canScrollBackward = { scrollState.value > 0 },
-                // 本页的栏内容自绘在 wrapper 里，官方顶栏的前景是空的，渐进带会塌到只剩状态栏；
-                // 显式给动态页同款基线（状态栏 + 52dp 行 → (前景+20dp)×1.2），带高对齐动态页，
-                // 且带按固定约束独立测量：齿轮位置与 Scaffold innerPadding 都不变。
-                blurBandHeight = MiuixTopBarBlurBandBaseline(),
-                // Counterweight matching the end action (40 dp button + 4 dp end padding) so the
-                // centered title stays on the true screen center like the reference design.
-                navigationIcon = { Spacer(modifier = Modifier.width(44.dp)) },
                 actions = {
-                    GlassTopBarScrollIcon(
-                        onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.Settings) },
-                        isContentScrolled = LocalTopBarScrolled.current,
-                        backdrop = LocalLiquidGlassBackdrop.current,
+                    // 与动态页同款：按钮自带材质并直接采样 Scaffold 捕获，不依赖 band 的采样门控，
+                    // 静止态也保持磨砂胶囊。
+                    GlassIconButton(
+                        onClick = {
+                            navigator.navigateDebounced(Destination.SettingsPage.Settings)
+                        },
+                        inheritTopBarMaterial = false,
+                        backdrop = glassBackdrop,
                     ) {
                         Icon(
                             imageVector = AppIcons.SettingsOutline,
@@ -333,7 +323,6 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                         )
                     }
                 },
-                backdrop = barBackdrop,
             )
         },
         bottomBar = bottomNavigationPlaceholder, // MainPage BottomNavBar placeholder
@@ -341,136 +330,127 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
     ) { contentPaddings ->
         val account = LocalAccount.current
 
-        // Blur captures must WRAP every node that moves during a gesture: the scroll node and the
-        // pull-to-refresh container, which offsets its content while the user drags. A capture
-        // nested inside them records the undisplaced layout, so the bar's blur keeps showing the
-        // content at its old offset — the ghosted/duplicated header seen while pulling 我的.
-        // `barBackdrop` 现在是 MyScaffold 的全屏捕获（它自己包住滚动与下拉容器），这里的捕获
-        // 因 ProvideRecordingBackdrop 变成 no-op，只在换回页面自建 backdrop 时才需要。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .miuixLayerBackdrop(barBackdrop),
+        // 捕获不需要页面自己再包一层：MyScaffold 的 content Box 已经把整页（含滚动节点与下拉
+        // 容器）录入 glassBackdrop，ProvideRecordingBackdrop 让页面侧的 miuixLayerBackdrop 成为
+        // no-op，所以这里直接放 PullToRefreshBox。
+        PullToRefreshBox(
+            isRefreshing = isLoading,
+            onRefresh = viewModel::onRefresh,
+            contentPadding = contentPaddings,
         ) {
-            PullToRefreshBox(
-                isRefreshing = isLoading,
-                onRefresh = viewModel::onRefresh,
-                contentPadding = contentPaddings,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 官方 pageScrollModifiers 顺序：overScroll 外、nestedScroll 内
+                    // （反了会让回弹先吃掉顶部下拉，顶栏模糊带闪没）。
+                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    // 滚动必须始终生效：旧代码在窗口足够高时跳过 verticalScroll，
+                    // scrollState.value 恒 0，顶栏渐进模糊永远点不亮。
+                    .verticalScroll(scrollState)
+                    .padding(contentPaddings)
+                    .padding(horizontal = UserPageHorizontalPadding)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // 官方 pageScrollModifiers 顺序：overScroll 外、nestedScroll 内
-                        // （反了会让回弹先吃掉顶部下拉，顶栏模糊带闪没）。
-                        .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
-                        .nestedScroll(scrollBehavior.nestedScrollConnection)
-                        // 滚动必须始终生效：旧代码在窗口足够高时跳过 verticalScroll，
-                        // scrollState.value 恒 0，顶栏渐进模糊永远点不亮。
-                        .verticalScroll(scrollState)
-                        .padding(contentPaddings)
-                        .padding(horizontal = UserPageHorizontalPadding)
-                ) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    if (account != null) {
-                        UserHeader(
-                            modifier = Modifier.clickable {
-                                navigator.navigateDebounced(Destination.UserProfile(uid = account.uid))
-                            },
-                            userName = account.nickname ?: account.name,
-                            avatar = remember { StringUtil.getAvatarUrl(account.portrait) },
-                            uid = account.uid,
-                        )
-                    } else if (isLoading) {
-                        UserHeaderPlaceholder()
-                    } else {
-                        LoginTipCard(onClick = { navigator.navigateDebounced(Destination.Login) })
-                    }
-
-                    if (account != null) {
-                        StatCard(
-                            modifier = Modifier.padding(top = 8.dp),
-                            posts = account.posts,
-                            fans = account.fans,
-                            concerned = account.concerned,
-                            onPostsClick = {
-                                navigator.navigateDebounced(
-                                    Destination.UserProfile(uid = account.uid, showPostsTab = true)
-                                )
-                            },
-                            onFansClick = {
-                                navigator.navigateDebounced(Destination.UserFansList(uid = account.uid))
-                            },
-                            onFollowClick = {
-                                navigator.navigateDebounced(Destination.UserFollowList(uid = account.uid))
-                            },
-                        )
-                    } else if (isLoading) {
-                        StatCardPlaceholder(modifier = Modifier.padding(top = 8.dp))
-                    }
-
-                    SmallTitle(text = stringResource(R.string.my_section_content))
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        MenuRow(
-                            icon = SettingsTileIcons.Favorite,
-                            iconColor = SettingsIconColors.Red,
-                            text = stringResource(id = R.string.title_my_collect),
-                            enabled = account != null,
-                            onClick = { navigator.navigateDebounced(Destination.ThreadStore) },
-                        )
-                        MenuRow(
-                            icon = SettingsTileIcons.History,
-                            iconColor = SettingsIconColors.Blue,
-                            text = stringResource(id = R.string.title_history),
-                            onClick = { navigator.navigateDebounced(Destination.History) },
-                        )
-                        MenuRow(
-                            icon = SettingsTileIcons.Service,
-                            iconColor = SettingsIconColors.Orange,
-                            text = stringResource(id = R.string.my_info_service_center),
-                            enabled = account != null,
-                            onClick = {
-                                navigator.navigateDebounced(
-                                    Destination.WebView(
-                                        initialUrl = "https://tieba.baidu.com/mo/q/hybrid-main-service/uegServiceCenter?cuid=${CuidUtils.getNewCuid()}&cuid_galaxy2=${CuidUtils.getNewCuid()}&cuid_gid=&timestamp=${System.currentTimeMillis()}&_client_version=${ClientVersion.TIEBA_V12.version}&nohead=1"
-                                    )
-                                )
-                            },
-                        )
-                        MenuRow(
-                            icon = SettingsTileIcons.OkSign,
-                            iconColor = SettingsIconColors.Green,
-                            text = stringResource(id = R.string.title_oksign),
-                            enabled = account != null,
-                            onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.OKSign) },
-                        )
-                    }
-
-                    SmallTitle(text = stringResource(R.string.my_section_other))
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        MenuRow(
-                            icon = SettingsTileIcons.Account,
-                            iconColor = SettingsIconColors.Blue,
-                            text = stringResource(id = R.string.title_account_manage),
-                            onClick = {
-                                if (account != null) {
-                                    navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.AccountManage)
-                                } else {
-                                    navigator.navigateDebounced(Destination.Login)
-                                }
-                            },
-                        )
-                        MenuRow(
-                            icon = SettingsTileIcons.About,
-                            iconColor = SettingsIconColors.Blue,
-                            text = stringResource(id = R.string.my_info_about),
-                            onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.About) },
-                        )
-                    }
-
-                    // 列表现在始终可滚动，剩余空间本来就在底部，不需要再用 weight 撑开
-                    // （scrollable Column 里 weight 拿不到有界高度）。
-                    Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                if (account != null) {
+                    UserHeader(
+                        modifier = Modifier.clickable {
+                            navigator.navigateDebounced(Destination.UserProfile(uid = account.uid))
+                        },
+                        userName = account.nickname ?: account.name,
+                        avatar = remember { StringUtil.getAvatarUrl(account.portrait) },
+                        uid = account.uid,
+                    )
+                } else if (isLoading) {
+                    UserHeaderPlaceholder()
+                } else {
+                    LoginTipCard(onClick = { navigator.navigateDebounced(Destination.Login) })
                 }
+
+                if (account != null) {
+                    StatCard(
+                        modifier = Modifier.padding(top = 8.dp),
+                        posts = account.posts,
+                        fans = account.fans,
+                        concerned = account.concerned,
+                        onPostsClick = {
+                            navigator.navigateDebounced(
+                                Destination.UserProfile(uid = account.uid, showPostsTab = true)
+                            )
+                        },
+                        onFansClick = {
+                            navigator.navigateDebounced(Destination.UserFansList(uid = account.uid))
+                        },
+                        onFollowClick = {
+                            navigator.navigateDebounced(Destination.UserFollowList(uid = account.uid))
+                        },
+                    )
+                } else if (isLoading) {
+                    StatCardPlaceholder(modifier = Modifier.padding(top = 8.dp))
+                }
+
+                SmallTitle(text = stringResource(R.string.my_section_content))
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    MenuRow(
+                        icon = SettingsTileIcons.Favorite,
+                        iconColor = SettingsIconColors.Red,
+                        text = stringResource(id = R.string.title_my_collect),
+                        enabled = account != null,
+                        onClick = { navigator.navigateDebounced(Destination.ThreadStore) },
+                    )
+                    MenuRow(
+                        icon = SettingsTileIcons.History,
+                        iconColor = SettingsIconColors.Blue,
+                        text = stringResource(id = R.string.title_history),
+                        onClick = { navigator.navigateDebounced(Destination.History) },
+                    )
+                    MenuRow(
+                        icon = SettingsTileIcons.Service,
+                        iconColor = SettingsIconColors.Orange,
+                        text = stringResource(id = R.string.my_info_service_center),
+                        enabled = account != null,
+                        onClick = {
+                            navigator.navigateDebounced(
+                                Destination.WebView(
+                                    initialUrl = "https://tieba.baidu.com/mo/q/hybrid-main-service/uegServiceCenter?cuid=${CuidUtils.getNewCuid()}&cuid_galaxy2=${CuidUtils.getNewCuid()}&cuid_gid=&timestamp=${System.currentTimeMillis()}&_client_version=${ClientVersion.TIEBA_V12.version}&nohead=1"
+                                )
+                            )
+                        },
+                    )
+                    MenuRow(
+                        icon = SettingsTileIcons.OkSign,
+                        iconColor = SettingsIconColors.Green,
+                        text = stringResource(id = R.string.title_oksign),
+                        enabled = account != null,
+                        onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.OKSign) },
+                    )
+                }
+
+                SmallTitle(text = stringResource(R.string.my_section_other))
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    MenuRow(
+                        icon = SettingsTileIcons.Account,
+                        iconColor = SettingsIconColors.Blue,
+                        text = stringResource(id = R.string.title_account_manage),
+                        onClick = {
+                            if (account != null) {
+                                navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.AccountManage)
+                            } else {
+                                navigator.navigateDebounced(Destination.Login)
+                            }
+                        },
+                    )
+                    MenuRow(
+                        icon = SettingsTileIcons.About,
+                        iconColor = SettingsIconColors.Blue,
+                        text = stringResource(id = R.string.my_info_about),
+                        onClick = { navigator.navigateDebounced(com.huanchengfly.tieba.post.ui.page.Destination.SettingsPage.About) },
+                    )
+                }
+
+                // 列表现在始终可滚动，剩余空间本来就在底部，不需要再用 weight 撑开
+                // （scrollable Column 里 weight 拿不到有界高度）。
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
