@@ -871,8 +871,13 @@ fun ThreadHeader(
     val tabTextStyle = MiuixTheme.textStyles.subtitle
     val tabDensity = LocalDensity.current
     val sortTabWidth = remember(sortLabels, tabTextStyle, tabDensity) {
+        // 选中项在组件内部按更重的字重渲染（GlassSegmentedTabRow：选中 Bold/SemiBold、未选中更细），
+        // 用未加粗的 subtitle 量宽度会让选中标签溢出槽位、被压成 "…"；这里按 Bold 量并留 8dp 余量，
+        // 系统大字号下也不会截断。槽位公式与组件一致：slot = 标签宽 + 2×TabPaddingHorizontal，
+        // 轨道总宽 = slot×n + TabGap×(n-1) + 2×TrackPadding。
+        val boldStyle = tabTextStyle.copy(fontWeight = FontWeight.Bold)
         val maxLabel = sortLabels.maxOf {
-            tabMeasurer.measure(it, style = tabTextStyle, maxLines = 1).size.width
+            tabMeasurer.measure(it, style = boldStyle, maxLines = 1).size.width
         }
         val slot = maxLabel + with(tabDensity) {
             (GlassSegmentedTabRowDefaults.TabPaddingHorizontal * 2).roundToPx()
@@ -881,7 +886,7 @@ fun ThreadHeader(
             (GlassSegmentedTabRowDefaults.TabGap * (sortLabels.size - 1).coerceAtLeast(0) +
                 GlassSegmentedTabRowDefaults.TrackPadding * 2).roundToPx()
         }
-        with(tabDensity) { total.toDp() }
+        with(tabDensity) { total.toDp() } + 8.dp
     }
     // 底片用页面自身的底色（MaterialTheme.surface），不能用 MiuixTheme.surface：后者比页面深一档。
     // 底片此前是 matchParentSize 铺满整行的 Spacer，那层底色就是功能栏底下的大灰条；

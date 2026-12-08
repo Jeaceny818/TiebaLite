@@ -42,6 +42,7 @@ import com.huanchengfly.tieba.post.ui.miuix.GlassTopBarScrollIcon
 import com.huanchengfly.tieba.post.ui.miuix.LocalLiquidGlassBackdrop
 import com.huanchengfly.tieba.post.ui.miuix.miuixLayerBackdrop
 import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixScaffoldBackdrop
+import com.huanchengfly.tieba.post.ui.miuix.MiuixTopBarBlurBandBaseline
 import com.huanchengfly.tieba.post.ui.page.Destination
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsIconColors
 import com.huanchengfly.tieba.post.ui.page.settings.SettingsIconTile
@@ -312,6 +313,10 @@ fun UserPage(viewModel: UserViewModel = viewModel()) {
                 // 官方 isContentScrolled 语义：竖排滚动容器的偏移量作为 band 淡入信号
                 // （scrollBehavior 的 offset ramp 之外的兜底信号）
                 canScrollBackward = { scrollState.value > 0 },
+                // 本页的栏内容自绘在 wrapper 里，官方顶栏的前景是空的，渐进带会塌到只剩状态栏；
+                // 显式给动态页同款基线（状态栏 + 52dp 行 → (前景+20dp)×1.2），带高对齐动态页，
+                // 且带按固定约束独立测量：齿轮位置与 Scaffold innerPadding 都不变。
+                blurBandHeight = MiuixTopBarBlurBandBaseline(),
                 // Counterweight matching the end action (40 dp button + 4 dp end padding) so the
                 // centered title stays on the true screen center like the reference design.
                 navigationIcon = { Spacer(modifier = Modifier.width(44.dp)) },

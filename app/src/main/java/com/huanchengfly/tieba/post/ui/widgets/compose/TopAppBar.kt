@@ -328,6 +328,15 @@ fun TopAppBarPaged(
     scrollBehavior: MiuixScrollBehaviorState? = null,
     canScrollBackward: () -> Boolean = { false },
     backdrop: LayerBackdrop? = null,
+    /**
+     * 渐进模糊带高度覆盖。null（默认）走官方 `GlassTopAppBar`，带高由它自己量的前景决定；
+     * 传值时改用自绘的 [MiuixProgressiveBlurBar]（官方几何/scrim 同构），带高按传入值钳制。
+     *
+     * 用途：官方顶栏的前景是空的时候（本 wrapper 把标题/按钮叠在自己的 Column 里），
+     * 带会塌到只剩状态栏；页面显式传 [MiuixTopBarBlurBandBaseline] 即可与动态页等高。
+     * 带按固定约束独立测量，**不改栏高、不改 Scaffold innerPadding**。
+     */
+    blurBandHeight: Dp? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     // The Miuix-styled bar is static and ignores its scroll behavior, but pages still attach
@@ -355,81 +364,101 @@ fun TopAppBarPaged(
     // scroll state themselves, so forward it explicitly; derivedStateOf keeps the bar from
     // recomposing on every scrolled pixel.
     val contentScrolled by remember { derivedStateOf { canScrollBackward() } }
-    CompositionLocalProvider(LocalTopBarScrolled provides { contentScrolled }) {
-        Box(modifier = modifier.fillMaxWidth()) {
-            // Miuix standard glass foundation: official progressive band, material and scroll
-            // behaviour. The page's custom title / tab row / buttons are overlaid below, so every
-            // caller of this wrapper gets the official glass rendering without owning a second
-            // layerBackdrop recording (the source of the rectangular shadow footprints).
-            GlassTopAppBar(
-                title = "",
-                isContentScrolled = contentScrolled,
-                expandable = false,
-                progressiveBlur = true,
-                backdrop = backdrop,
-                scrollBehavior = scrollBehavior,
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    )
-                    .semantics { isTraversalGroup = true }
-                    .pointerInput(Unit) {},
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val centerTitle = titleHorizontalAlignment == Alignment.CenterHorizontally
-                val titleContent: @Composable () -> Unit = {
-                    CompositionLocalProvider(
-                        LocalContentColor provides top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
-                        top.yukonga.miuix.kmp.theme.LocalContentColor provides top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
-                        LocalTextStyle provides MaterialTheme.typography.titleLarge,
-                        content = title,
-                    )
-                }
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = MiuixTopBarRowHeight)
-                            .padding(horizontal = MiuixTopBarHorizontalPadding),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        navigationIcon()
-                        if (centerTitle) {
-                            Spacer(Modifier.weight(1f))
-                        } else {
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = if (titleHorizontalAlignment == Alignment.End) {
-                                    Alignment.CenterEnd
-                                } else {
-                                    Alignment.CenterStart
-                                },
-                            ) {
-                                titleContent()
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            content = actions,
-                        )
-                    }
+
+    // 栏内容（标题 / 返回键 / 按钮 / 附加 content）自绘成一层，官方顶栏只提供玻璃底：
+    // 自绘路径下它同时是 [MiuixProgressiveBlurBar] 的前景，带按固定约束独立测量。
+    val barContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        Column(
+            modifier = contentModifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                )
+                .semantics { isTraversalGroup = true }
+                .pointerInput(Unit) {},
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val centerTitle = titleHorizontalAlignment == Alignment.CenterHorizontally
+            val titleContent: @Composable () -> Unit = {
+                CompositionLocalProvider(
+                    LocalContentColor provides top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
+                    top.yukonga.miuix.kmp.theme.LocalContentColor provides top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
+                    LocalTextStyle provides MaterialTheme.typography.titleLarge,
+                    content = title,
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MiuixTopBarRowHeight)
+                        .padding(horizontal = MiuixTopBarHorizontalPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    navigationIcon()
                     if (centerTitle) {
+                        Spacer(Modifier.weight(1f))
+                    } else {
                         Box(
-                            modifier = Modifier.matchParentSize(),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = if (titleHorizontalAlignment == Alignment.End) {
+                                Alignment.CenterEnd
+                            } else {
+                                Alignment.CenterStart
+                            },
                         ) {
                             titleContent()
                         }
                     }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actions,
+                    )
                 }
+                if (centerTitle) {
+                    Box(
+                        modifier = Modifier.matchParentSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        titleContent()
+                    }
+                }
+            }
 
-                if (content != null) {
-                    content()
-                }
+            if (content != null) {
+                content()
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalTopBarScrolled provides { contentScrolled }) {
+        if (blurBandHeight != null && backdrop != null) {
+            // 自绘渐进带：官方几何（(前景 + 20dp) × 1.2）+ 传入基线钳制。带与前景是 Layout 的两个
+            // 子项，带按固定约束独立测量，宿主高度只由前景决定 —— 栏高与 Scaffold innerPadding 不变。
+            MiuixProgressiveBlurBar(
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                blurBandHeight = blurBandHeight,
+                isContentScrolled = { contentScrolled },
+            ) {
+                barContent(modifier.fillMaxWidth())
+            }
+        } else {
+            Box(modifier = modifier.fillMaxWidth()) {
+                // Miuix standard glass foundation: official progressive band, material and scroll
+                // behaviour. The page's custom title / tab row / buttons are overlaid below, so every
+                // caller of this wrapper gets the official glass rendering without owning a second
+                // layerBackdrop recording (the source of the rectangular shadow footprints).
+                GlassTopAppBar(
+                    title = "",
+                    isContentScrolled = contentScrolled,
+                    expandable = false,
+                    progressiveBlur = true,
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
+                )
+                barContent(Modifier)
             }
         }
     }

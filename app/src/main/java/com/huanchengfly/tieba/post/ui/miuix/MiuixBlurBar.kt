@@ -207,6 +207,17 @@ fun MiuixTopBarBlurBandHeight(): Dp {
 }
 
 /**
+ * 官方 `GlassTopAppBar` 渐进带的高度基线：`(前景测量高 + 20dp) × 1.2`，前景取「状态栏 + 标准栏行高」。
+ *
+ * 动态页那种有标题/按钮的官方顶栏，前景被量成状态栏 + 52dp 行，带就按这个公式长出来；
+ * 而前景塌掉的栏（例如没有标题也没有返回键的「我」页，官方顶栏里只剩状态栏）带会矮一大截。
+ * 自绘栏（[MiuixProgressiveBlurBar]）把这条基线显式传进 `blurBandHeight`，就能与动态页等高，
+ * 且带按固定约束独立测量、不撑高宿主栏（Scaffold innerPadding 不变）。
+ */
+@Composable
+fun MiuixTopBarBlurBandBaseline(): Dp = (MiuixTopBarBlurBandHeight() + 20.dp) * 1.2f
+
+/**
  * Scaffold 全屏捕获的渐进模糊 backdrop：在 topBar 槽内读取 [LocalLiquidGlassBackdrop]，
  * 并按 AGSL 探针结论（[ShaderBlurProbe]）门控——不可渲染时返回 null，调用方走平面栏。
  *
