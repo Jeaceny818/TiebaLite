@@ -6,10 +6,13 @@ kotlin = "2.5.0"
 coroutines = "1.10.2"
 ksp = "2.3.15"
 wire = "6.0.0"
-# 官方最新发布版 v0.9.5-rc04（compose-miuix-ui/miuix@02da384，Maven Central 可解析）。
-# rc04 修复模糊采样边界/玻璃与裁剪底片对齐；Kotlin 2.5.0 / CMP 1.13.0 构建；两个符号改名
-# （KeyboardMouseSharing / VerySusceptibleToCold），本项目未使用。
-miuix = "0.9.5-rc04"
+# 官方最新发布版 v0.9.5-rc05（Maven Central 可解析，2026-12-06 发布）。
+# rc05 相对 rc04 的差异（逐文件比对源码确认，无破坏性 API 变更）：
+# - GlassTopAppBarDefaults.buttonFill() 不再按暗色主题/动态色分支，统一取 surfaceContainerHigh；
+# - GlassTopAppBar 的 band mask 动画从 «tween(100ms, LinearEasing)» 换成 GlassMotion.headerBandFade()；
+# - 移除符号 AddWithCircleBottom（本项目未使用）。
+# Kotlin 2.5.0 / CMP 1.13.0 构建，与应用侧一致。
+miuix = "0.9.5-rc05"
 
 #noinspection UnusedVersionCatalogEntry
 compileSdk = "37" # minor level (37.2) is set via compileSdkMinor in app/build.gradle.kts
