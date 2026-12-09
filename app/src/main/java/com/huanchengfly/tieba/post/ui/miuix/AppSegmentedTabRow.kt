@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,14 +50,26 @@ fun AppSegmentedTabRow(
     }
 
     val measurer = rememberTextMeasurer()
-    val textStyle = MiuixTheme.textStyles.subtitle
+    // 槽位按「选中态」的样式量：GlassSegmentedTabRow 内部选中项用 subtitle（14sp/Bold）、
+    // 未选中项用 body2（14sp/常规）。subtitle 在 rc04 里已自带 Bold，这里仍显式 copy(Bold)，
+    // 保证主题覆盖了 subtitle 字重时槽位依然按更重的那一支计算。
+    val measureStyle = MiuixTheme.textStyles.subtitle.copy(fontWeight = FontWeight.Bold)
+    // 每个槽位额外留 8dp 余量：字体度量差异、轨道/指示器取整（roundToPx）以及字重增量
+    // 都会吃掉几个像素，恰好把标签压成 "…"。
+    val slotSafetyMargin = 8.dp
     val density = LocalDensity.current
 
     fun hugWidthOf(labels: List<String>): Dp {
         if (labels.isEmpty()) return 0.dp
-        val maxLabel = labels.maxOf { measurer.measure(it, style = textStyle, maxLines = 1).size.width }
+        val maxLabel = labels.maxOf {
+            measurer.measure(
+                text = it,
+                style = measureStyle,
+                maxLines = 1,
+            ).size.width
+        }
         val slot = maxLabel + with(density) {
-            (GlassSegmentedTabRowDefaults.TabPaddingHorizontal * 2).roundToPx()
+            (GlassSegmentedTabRowDefaults.TabPaddingHorizontal * 2 + slotSafetyMargin).roundToPx()
         }
         val total = slot * labels.size + with(density) {
             (GlassSegmentedTabRowDefaults.TabGap * (labels.size - 1).coerceAtLeast(0) +
@@ -72,11 +85,11 @@ fun AppSegmentedTabRow(
         // Tab 是等分的：完整标签量出来的总宽超过可用宽度时，每个槽位都会窄到放不下文字，
         // 表现为「回复…」。这里退到短标签，保证一行显示完整。
         val room = maxWidth
-        val labels = remember(tabs, compactTabs, room, textStyle, density) {
+        val labels = remember(tabs, compactTabs, room, measureStyle, density) {
             val short = compactTabs?.takeIf { it.size == tabs.size }
             if (short != null && hugWidthOf(tabs) > room) short else tabs
         }
-        val hugWidth = remember(labels, textStyle, density) { hugWidthOf(labels) }
+        val hugWidth = remember(labels, measureStyle, density) { hugWidthOf(labels) }
 
         GlassSegmentedTabRow(
             tabs = labels,
