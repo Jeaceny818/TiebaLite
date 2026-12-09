@@ -305,6 +305,14 @@ fun UserProfilePage(
         // 标签行玻璃采一层纯页面底色（列表项内不能采含自己的整层录制层 → 自引用崩溃）。
         // 资料卡（身份/统计/简介）是每页列表的首个 item：滚动时滑进玻璃顶栏下，
         // 被顶栏的渐进模糊吃掉（官方 Glass 页形态）。标签行钉在顶栏里（见 profileTopBar）。
+        // —— 大屏双栏 / 竖屏单栏：先定布局形态，下面的表头归属与顶栏绑定都依赖它 ——
+        val contentLandscapeLayout = ContentLandscapeLayout
+
+        // 左栏独占的滚动/回弹状态（双栏时由左侧资料栏持有；竖屏不使用）。
+        val leftScrollState = rememberScrollState()
+        var leftOverscrollOffset by remember { mutableFloatStateOf(0f) }
+        var rightOverscrollOffset by remember { mutableFloatStateOf(0f) }
+
         val profileHeader: @Composable () -> Unit = {
             // 不再额外加 horizontal padding：各页列表的 contentPadding 已有 16dp 内缩，
             // 双层叠加会让资料卡比列表项窄一圈（与下方吧卡片不同宽）。
@@ -317,21 +325,37 @@ fun UserProfilePage(
                 onAppealClicked = onAppealClicked,
             )
         }
+        // 双栏里资料卡只归属左栏；右栏各页不再各自渲染一份（否则统计/简介卡重复）。
+        // 子页 header 形参可空，双栏传 null 即可让右栏完全不发表头 item。
+        val feedHeader: (@Composable () -> Unit)? = if (contentLandscapeLayout) null else profileHeader
+
         val pagerContents: List<@Composable (Boolean, PaddingValues) -> Unit> = tabs.mapIndexed { i, (tab, _) ->
             { fluid: Boolean, contentPadding: PaddingValues ->
                 val lazyListState = lazyListStates[i]
                 val lazyGridState = lazyGridStates[i]
                 when (tab) {
-                    Tab.THREADS -> UserThreadPage(uid, fluid, lazyGridState, contentPadding, header = profileHeader)
+                    Tab.THREADS -> UserThreadPage(
+                        uid, fluid, lazyGridState, contentPadding,
+                        header = feedHeader,
+                        onOverscrollOffsetChanged = { rightOverscrollOffset = it },
+                    )
 
-                    Tab.POSTS -> UserPostPage(uid, fluid, lazyGridState, contentPadding, header = profileHeader)
+                    Tab.POSTS -> UserPostPage(
+                        uid, fluid, lazyGridState, contentPadding,
+                        header = feedHeader,
+                        onOverscrollOffsetChanged = { rightOverscrollOffset = it },
+                    )
 
                     Tab.FORUMS -> when {
                         !isSelf && userProfile.privateForum -> UserPageHide(hiddenTab = tab)
 
                         userProfile.forum == 0 -> UserPageEmpty()
 
-                        else -> UserLikeForumPage(uid, fluid, lazyListState, contentPadding, header = profileHeader)
+                        else -> UserLikeForumPage(
+                            uid, fluid, lazyListState, contentPadding,
+                            header = feedHeader,
+                            onOverscrollOffsetChanged = { rightOverscrollOffset = it },
+                        )
                     }
                 }
             }
@@ -352,12 +376,52 @@ fun UserProfilePage(
             }
         }
 
-        val contentLandscapeLayout = ContentLandscapeLayout
         // Exit-until-collapsed behavior: the header cards slide away as the pager lists scroll
-        // down, and expand back when the list reaches its top
         val scrollBehavior = MiuixScrollBehavior(
             state = rememberTopAppBarState(initialHeightOffsetLimit = 0f),
         )
+
+        // 双栏时顶栏没有唯一的滚动源：左栏是 ScrollState、右栏是各页列表。
+        // 两者都折算成 0f..1f 的 48dp 渐入进度，取较大值驱动同一条渐进模糊带；
+        // 不能只挂 scrollBehavior——某一栏回到顶部就会把另一栏的进度抹平。
+        val density = LocalDensity.current
+        val blurRampDistancePx = remember(density) { with(density) { 48.dp.toPx() } }
+        val rightPaneScrolled by remember {
+            derivedStateOf {
+                // 只看当前页的列表：后台页签的滚动位置不该点亮顶栏。
+                val page = pagerState.currentPage
+                lazyGridStates.getOrNull(page)?.canScrollBackward == true ||
+                    lazyListStates.getOrNull(page)?.canScrollBackward == true ||
+                    (-rightOverscrollOffset) > 0.5f ||
+                    (-scrollBehavior.state.visualContentOffset) > 0.5f
+            }
+        }
+        val combinedBlurProgress: () -> Float = {
+            val rightOffset = maxOf(
+                (-scrollBehavior.state.visualContentOffset).coerceAtLeast(0f),
+                (-rightOverscrollOffset).coerceAtLeast(0f),
+            )
+            val rightProgress = (rightOffset / blurRampDistancePx).coerceIn(0f, 1f)
+            if (contentLandscapeLayout) {
+                val leftOffset =
+                    leftScrollState.value + (-leftOverscrollOffset).coerceAtLeast(0f)
+                val leftProgress = (leftOffset / blurRampDistancePx).coerceIn(0f, 1f)
+                maxOf(leftProgress, rightProgress)
+            } else {
+                rightProgress
+            }
+        }
+        // 玻璃按钮/材质只跟随「内容已离开静止位」；overscroll 也算，
+        // 让短内容栏上推时胶囊同样浮现。
+        val topBarContentScrolled by remember(contentLandscapeLayout) {
+            derivedStateOf {
+                if (contentLandscapeLayout) {
+                    rightPaneScrolled || leftScrollState.value > 0 || (-leftOverscrollOffset) > 0.5f
+                } else {
+                    rightPaneScrolled
+                }
+            }
+        }
 
         // —— 竖屏：官方 Glass 顶栏形态 ——
         // GlassTopAppBar：大标题昵称随滚动收进紧凑标题（官方 largeTitle 收起 + 模糊），
@@ -388,10 +452,13 @@ fun UserProfilePage(
                 progressiveBlur = true,
                 backdrop = barBlurBackdrop,
                 scrollBehavior = scrollBehavior,
+                // 双栏时 blurProgress 由两栏合成；rc04 的 GlassTopAppBar 没有 blurProgress 形参，
+                // backgroundAlpha 正是渐进带 alpha 的乘数，等价于外部进度的最高优先级入口。
+                backgroundAlpha = combinedBlurProgress,
                 navigationIcon = {
                     AnimatedBackButton(
                         onBackPressed = onBack,
-                        isContentScrolled = { scrollBehavior.state.contentOffset < 0f },
+                        isContentScrolled = { topBarContentScrolled },
                         backdrop = barBlurBackdrop,
                     )
                 },
@@ -475,32 +542,36 @@ fun UserProfilePage(
                     // 官方玻璃标签行：钉在顶栏 bottomContent，玻璃采样走 GlassTopAppBar
                     // 自己的 context（栏内自带 backdrop 与模糊，无需页面层传参）。
                     // AGSL 不可用的设备回退官方 miuix-ui TabRow 平面态。
-                    val profileTabLabels = tabs.map { it.second }
-                    if (barBlurBackdrop != null) {
-                        GlassSegmentedTabRow(
-                            tabs = profileTabLabels,
-                            selectedIndex = pagerState.currentPage,
-                            onSelect = { i ->
-                                barScope.launch { pagerState.animateScrollToPage(i) }
-                            },
-                            backdrop = barBlurBackdrop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
-                        )
-                    } else {
-                        TabRow(
-                            tabs = profileTabLabels,
-                            selectedTabIndex = pagerState.currentPage,
-                            onTabSelected = { i ->
-                                barScope.launch { pagerState.animateScrollToPage(i) }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
-                        )
+                    // 双栏时标签行改由右栏顶部承载（单份），这里必须留空，否则会出现
+                    // 「顶栏下面一条被拉伸的标签行 + 右栏顶部一条」两份。
+                    if (!contentLandscapeLayout) {
+                        val profileTabLabels = tabs.map { it.second }
+                        if (barBlurBackdrop != null) {
+                            GlassSegmentedTabRow(
+                                tabs = profileTabLabels,
+                                selectedIndex = pagerState.currentPage,
+                                onSelect = { i ->
+                                    barScope.launch { pagerState.animateScrollToPage(i) }
+                                },
+                                backdrop = barBlurBackdrop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 8.dp),
+                            )
+                        } else {
+                            TabRow(
+                                tabs = profileTabLabels,
+                                selectedTabIndex = pagerState.currentPage,
+                                onTabSelected = { i ->
+                                    barScope.launch { pagerState.animateScrollToPage(i) }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 8.dp),
+                            )
+                        }
                     }
                 },
             )
@@ -511,64 +582,98 @@ fun UserProfilePage(
             snackbarHostState = snackbarHostState,
         ) { paddingValues ->
             if (contentLandscapeLayout) {
-                Column(
+                // 双栏：容器不再裁掉顶栏内边距——两栏都从屏幕顶边起排，内容可以滚进
+                // GlassTopAppBar 的渐进模糊带（旧代码在 Column 上加了 top padding，
+                // 滚动容器被裁在栏下缘，只剩一条硬切线）。
+                val topInset = paddingValues.calculateTopPadding()
+                val bottomInset = paddingValues.calculateBottomPadding()
+                // 右栏标签行实测高度：movablePager 的顶部留白跟着它走，不再写死 40dp。
+                var tabRowHeight by remember { mutableStateOf(0.dp) }
+                val tabRowTopPadding = topInset + 4.dp
+                val feedTopPadding = tabRowTopPadding + tabRowHeight + 8.dp
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        // Reserve the bar's height here: unlike portrait, the landscape header lives
-                        // in this column instead of inside the top bar, so without the top inset the
-                        // cards and the tab row get drawn underneath the bar. The bottom inset is
-                        // handled per pane so both scroll behind the floating gesture handle.
-                        .padding(top = paddingValues.calculateTopPadding())
+                        .padding(start = 16.dp, end = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(0.5f)
-                                .overScrollVertical()
-                                .verticalScroll(rememberScrollState())
-                                .padding(
-                                    start = 16.dp,
-                                    top = 16.dp,
-                                    end = 16.dp,
-                                    bottom = 16.dp + paddingValues.calculateBottomPadding(),
-                                )
-                        ) {
-                            // Reuse the portrait header so both orientations share one look:
-                            // identity card, stat card, intro card.
-                            ProfileHeaderBlock(
-                                profile = userProfile,
-                                block = blockState,
-                                transitionKey = transitionKey,
-                                onNavigateFollowList = onNavigateFollowList,
-                                onNavigateFansList = onNavigateFansList,
-                                onAppealClicked = onAppealClicked,
+                    // 左栏（资料）：0.40f，与右栏 0.60f 分割；内边距下放到自己的滚动内容，
+                    // 这样资料卡在静止时位于栏下、滚动时可进入栏后的模糊带。
+                    Column(
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight()
+                            .overScrollVertical(
+                                onOffsetChanged = { leftOverscrollOffset = it },
                             )
-                        }
+                            .verticalScroll(leftScrollState)
+                            .padding(
+                                top = topInset + 16.dp,
+                                bottom = bottomInset + 16.dp,
+                            ),
+                    ) {
+                        // 双栏左栏补一张紧凑身份卡（头像 + 昵称），否则下半区会大块留白。
+                        LandscapeIdentityCard(
+                            profile = userProfile,
+                            block = blockState,
+                            transitionKey = transitionKey,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        // 复用竖屏资料卡，保证两种形态同一套视觉。
+                        ProfileHeaderBlock(
+                            profile = userProfile,
+                            block = blockState,
+                            transitionKey = transitionKey,
+                            onNavigateFollowList = onNavigateFollowList,
+                            onNavigateFansList = onNavigateFansList,
+                            onAppealClicked = onAppealClicked,
+                        )
+                    }
 
-                        // Feed pane: the pager runs full-height behind the tab row so list
-                        // content scrolls under the pills, where the progressive blur band
-                        // softens it. The pager's own top content padding keeps the first
-                        // item below the pills at rest.
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            movablePager(
-                                Modifier.fillMaxSize(),
-                                true,
-                                PaddingValues(
-                                    top = 40.dp, // GlassSegmentedTabRow 默认高度
-                                    bottom = paddingValues.calculateBottomPadding(),
-                                ),
-                            )
+                    VerticalDivider(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(top = topInset + 8.dp, bottom = bottomInset),
+                        thickness = 1.dp,
+                    )
 
+                    // 右栏（动态）：pager 全高铺到标签行下面，列表滚进标签行的渐进模糊带。
+                    // pager 自己的 top contentPadding 负责静止时把首项压在标签行下方。
+                    // nestedScroll 挂在 pager 上（与竖屏同一条链）：右栏滚动驱动
+                    // scrollBehavior 的 visualContentOffset，双栏的渐进带才有连续的 48dp ramp。
+                    Box(modifier = Modifier.weight(0.60f).fillMaxHeight()) {
+                        movablePager(
+                            Modifier
+                                .fillMaxSize()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            true,
+                            PaddingValues(
+                                top = feedTopPadding,
+                                bottom = bottomInset,
+                            ),
+                        )
+
+                        Box(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
                             MiuixProgressiveBlurBar(
                                 backdrop = barBackdrop,
-                                blurProgress = { 1f },
+                                blurProgress = combinedBlurProgress,
+                                blurBandHeight = tabRowTopPadding + tabRowHeight,
                             ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = tabRowTopPadding),
+                                ) {
                                     UserProfileTabRow(
                                         tabs = tabs,
                                         pagerState = pagerState,
-                                        modifier = Modifier.align(Alignment.Center),
+                                        // 只量标签行本身（不含顶部内边距），否则实测高会连同
+                                        // topInset 一起被算进 feedTopPadding，形成自我累加。
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .onSizeChanged {
+                                                tabRowHeight = with(density) { it.height.toDp() }
+                                            },
                                         backdrop = barBackdrop,
                                     )
                                 }
@@ -589,6 +694,54 @@ fun UserProfilePage(
                         bottom = paddingValues.calculateBottomPadding(),
                     ),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 双栏左栏顶部的紧凑身份卡：头像 + 昵称 / 用户名。
+ *
+ * 竖屏的身份信息由 `GlassTopAppBar` 的 largeTitle 承担，双栏里顶栏标题是紧凑小字，
+ * 左栏若只剩「统计 / 简介」两张卡会在下半区留出大片空白，因此这里补一张轻量身份卡。
+ */
+@Composable
+private fun LandscapeIdentityCard(
+    modifier: Modifier = Modifier,
+    profile: UserProfile,
+    block: UserBlockState,
+    transitionKey: String?,
+) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            UserAvatar(
+                modifier = Modifier.size(UserAvatarSize),
+                avatar = remember { StringUtil.getBigAvatarUrl(profile.portrait) },
+                uid = profile.uid,
+                transitionKey = transitionKey,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Nickname(
+                    nickname = profile.nickname ?: profile.name,
+                    transitionKey = transitionKey,
+                    block = block,
+                )
+                if (profile.nickname != null && profile.name.isNotEmpty()) {
+                    Username(
+                        username = profile.name,
+                        transitionKey = transitionKey,
+                        block = block,
+                    )
+                }
             }
         }
     }

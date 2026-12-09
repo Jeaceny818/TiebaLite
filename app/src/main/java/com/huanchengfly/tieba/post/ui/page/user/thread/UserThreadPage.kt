@@ -62,7 +62,8 @@ fun UserThreadPage(
     fluid: Boolean = false,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    header: @Composable () -> Unit = {},
+    header: (@Composable () -> Unit)? = {},
+    onOverscrollOffsetChanged: ((Float) -> Unit)? = null,
     viewModel: UserThreadViewModel = hiltViewModel<UserThreadViewModel, UserThreadVmFactory> { it.create(uid) },
 ) {
     val context = LocalContext.current
@@ -113,6 +114,7 @@ fun UserThreadPage(
                 modifier = Modifier.fillMaxSize(),
                 state = gridState,
                 columns = StaggeredGridCells.Adaptive(320.dp),
+                onOverscrollOffsetChanged = onOverscrollOffsetChanged,
                 // Card grid: 16dp side margins + the list's 16dp rhythm, same as the forum tabs.
                 contentPadding = contentPadding + PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp),
                 verticalItemSpacing = 16.dp,
@@ -123,7 +125,11 @@ fun UserThreadPage(
             ) {
                 // 个人资料表头随列表滚动：与列表同一滚动层，位置天然同步（替代旧的
                 // 悬浮表头 + 手写滚动同步，那个方案换页/惯性时会与列表脱钩出重影）。
-                item(key = "profile_header", span = StaggeredGridItemSpan.FullLine) { header() }
+                // 双栏时由左侧资料栏独占表头，这里传 null —— 不发 item，也就不会多出
+                // 一个零高度占位和它的 item 间距。
+                if (header != null) {
+                    item(key = "profile_header", span = StaggeredGridItemSpan.FullLine) { header() }
+                }
                 itemsIndexed(data, key = { _, it -> it.id }, ThreadContentType) { _, thread ->
                     // `UserThread` renders its own card, so no wrapper here.
                     UserThread(

@@ -46,7 +46,8 @@ fun UserLikeForumPage(
     fluid: Boolean = false,
     lazyListState: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    header: @Composable () -> Unit = {},
+    header: (@Composable () -> Unit)? = {},
+    onOverscrollOffsetChanged: ((Float) -> Unit)? = null,
     viewModel: UserLikeForumViewModel = pageViewModel(),
 ) {
     val navigator = currentAppNavigator
@@ -102,6 +103,7 @@ fun UserLikeForumPage(
             SwipeUpLazyLoadColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = lazyListState,
+                onOverscrollOffsetChanged = onOverscrollOffsetChanged,
                 contentPadding = contentPadding + PaddingValues(
                     start = 16.dp,
                     top = 12.dp,
@@ -114,7 +116,10 @@ fun UserLikeForumPage(
                 }.takeIf { hasMore },
                 bottomIndicator = defaultBottomIndicator,
             ) {
-                item(key = "profile_header") { header() }
+                // null = 双栏形态，资料卡只在左栏，右栏不发表头 item。
+                if (header != null) {
+                    item(key = "profile_header") { header() }
+                }
                 items(items = forums, key = { it.id }) { forumBean ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         UserLikeForumItem(Modifier.fillMaxWidth(), item = forumBean) {

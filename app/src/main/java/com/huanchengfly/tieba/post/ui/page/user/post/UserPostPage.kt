@@ -50,7 +50,8 @@ fun UserPostPage(
     fluid: Boolean = false,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    header: @Composable () -> Unit = {},
+    header: (@Composable () -> Unit)? = {},
+    onOverscrollOffsetChanged: ((Float) -> Unit)? = null,
     viewModel: UserPostViewModel = hiltViewModel<UserPostViewModel, UserPostVmFactory> { it.create(uid) },
 ) {
     val navigator = currentAppNavigator
@@ -104,6 +105,7 @@ fun UserPostPage(
                 modifier = Modifier.fillMaxSize(),
                 state = gridState,
                 columns = StaggeredGridCells.Adaptive(320.dp),
+                onOverscrollOffsetChanged = onOverscrollOffsetChanged,
                 contentPadding = contentPadding + PaddingValues(
                     start = 16.dp,
                     top = 12.dp,
@@ -115,7 +117,10 @@ fun UserPostPage(
                 onLazyLoad = viewModel::onLoadMore.takeIf { hasMore },
                 bottomIndicator = defaultBottomIndicator,
             ) {
-                item(key = "profile_header", span = StaggeredGridItemSpan.FullLine) { header() }
+                // null = 双栏形态，资料卡只在左栏，右栏不发表头 item。
+                if (header != null) {
+                    item(key = "profile_header", span = StaggeredGridItemSpan.FullLine) { header() }
+                }
                 itemsIndexed(data, key = { _, it -> it.lazyListKey }) { _, post ->
                     UserPostItem(
                         post = post,
