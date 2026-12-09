@@ -182,6 +182,7 @@ fun SwipeUpLazyLoadStaggeredGrid(
     modifier: Modifier = Modifier,
     state: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     columns: StaggeredGridCells = StaggeredGridCells.Adaptive(320.dp),
+    onOverscrollOffsetChanged: ((Float) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues.Zero,
     verticalItemSpacing: Dp = 16.dp,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(16.dp),
@@ -200,7 +201,8 @@ fun SwipeUpLazyLoadStaggeredGrid(
             columns = columns,
             modifier = Modifier
                 .matchParentSize()
-                .overScrollVertical()
+                // 与 SwipeUpLazyLoadColumn 同构：把阻尼位移交给顶栏，驱动渐进模糊。
+                .overScrollVertical(onOffsetChanged = onOverscrollOffsetChanged)
                 .graphicsLayer {
                     this.translationY = refreshState.position
                 },

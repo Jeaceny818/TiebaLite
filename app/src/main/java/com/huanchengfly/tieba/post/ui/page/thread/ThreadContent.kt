@@ -53,6 +53,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -326,6 +327,7 @@ fun StateScreenScope.ThreadContent(
     topAppBarScrollBehavior: ScrollBehavior,
     useStickyHeader: Boolean, // Bug: StickyHeader doesn't respect content padding
     previewThread: ThreadItem? = null,
+    onOverscrollOffsetChanged: ((Float) -> Unit)? = null,
 ) {
     val navigator = currentAppNavigator
     val openThread = LocalThreadOpener.current
@@ -352,6 +354,7 @@ fun StateScreenScope.ThreadContent(
                 .fillMaxSize()
                 .testColumn(),
             state = lazyListState,
+            onOverscrollOffsetChanged = onOverscrollOffsetChanged,
             // Gutters and card rhythm match the other card lists.
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -460,6 +463,8 @@ fun StateScreenScope.ThreadTwoPaneContent(
     contentPadding: PaddingValues,
     topAppBarScrollBehavior: ScrollBehavior,
     previewThread: ThreadItem? = null,
+    onLeftOverscrollChange: (Float) -> Unit = {},
+    onRightOverscrollChange: (Float) -> Unit = {},
 ) {
     val navigator = currentAppNavigator
     val openThread = LocalThreadOpener.current
@@ -505,7 +510,7 @@ fun StateScreenScope.ThreadTwoPaneContent(
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .overScrollVertical()
+                        .overScrollVertical(onOffsetChanged = onLeftOverscrollChange)
                         .verticalScroll(leftScrollState)
                         .padding(
                             top = contentPadding.calculateTopPadding() + 12.dp,
@@ -584,11 +589,13 @@ fun StateScreenScope.ThreadTwoPaneContent(
             modifier = Modifier
                 .weight(0.58f)
                 .fillMaxHeight()
+                .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
                 .graphicsLayer { alpha = replyPaneAlpha.value }
         ) {
             SwipeUpLazyLoadColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = replyListState,
+                onOverscrollOffsetChanged = onRightOverscrollChange,
                 contentPadding = PaddingValues(
                     top = contentPadding.calculateTopPadding() + 12.dp,
                     bottom = contentPadding.calculateBottomPadding(),

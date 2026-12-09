@@ -4,7 +4,9 @@ import com.huanchengfly.tieba.post.ui.miuix.AppIcons
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -245,6 +249,55 @@ fun ThreadPage(
         rememberMiuixPinnedScrollBehavior()
     } else {
         rememberMiuixEnterAlwaysScrollBehavior()
+    }
+
+    // 双栏时两栏各自持有滚动/回弹状态；顶栏不能跟随单个 pane 的“到顶”信号复位。
+    // 两栏都换算成 0f..1f 的 48dp 渐入进度，取较大值驱动同一条渐进模糊带。
+    val density = LocalDensity.current
+    val blurRampDistancePx = remember(density) { with(density) { 48.dp.toPx() } }
+    var leftOverscrollOffset by remember { mutableFloatStateOf(0f) }
+    var rightOverscrollOffset by remember { mutableFloatStateOf(0f) }
+    // canScrollBackward 是程序化跳转（scrollToItem 不经过 nested scroll）的兜底信号；
+    // 正常拖动时 visualContentOffset 已经逐像素更新，此时必须让 48dp ramp 而不是布尔 mask 生效。
+    val rightNeedsProgrammaticMask by remember(activeListState, topAppBarScrollBehavior) {
+        derivedStateOf {
+            activeListState.canScrollBackward &&
+                topAppBarScrollBehavior.state.visualContentOffset >= 0f
+        }
+    }
+    val rightMaskProgress by animateFloatAsState(
+        targetValue = if (rightNeedsProgrammaticMask) 1f else 0f,
+        animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+        label = "ThreadRightBlurMask",
+    )
+    val combinedBlurProgress: () -> Float = {
+        // visualContentOffset 已经包含 scrollBehavior 的 overscrollOffset；这里只叠加各 pane
+        // 通过 overScrollVertical 上报的阻尼位移，避免把同一个回弹量计算两次。
+        val rightEffectiveOffset =
+            (-topAppBarScrollBehavior.state.visualContentOffset).coerceAtLeast(0f) +
+                (-rightOverscrollOffset).coerceAtLeast(0f)
+        val rightProgress = maxOf(
+            (rightEffectiveOffset / blurRampDistancePx).coerceIn(0f, 1f),
+            rightMaskProgress,
+        )
+
+        if (isTwoPane) {
+            val leftEffectiveOffset =
+                leftScrollState.value + (-leftOverscrollOffset).coerceAtLeast(0f)
+            val leftProgress = (leftEffectiveOffset / blurRampDistancePx).coerceIn(0f, 1f)
+            maxOf(leftProgress, rightProgress)
+        } else {
+            rightProgress
+        }
+    }
+    // 玻璃胶囊/材质浮现只跟随“内容已离开静止位”；overscroll 也算，因为短列表没有
+    // canScrollBackward 可依赖。用 derivedStateOf 只在该布尔翻转时重组顶栏。
+    val topBarContentScrolled by remember(activeListState, isTwoPane, leftScrollState) {
+        derivedStateOf {
+            activeListState.canScrollBackward ||
+                (-rightOverscrollOffset) > 0.5f ||
+                (isTwoPane && (leftScrollState.value > 0 || (-leftOverscrollOffset) > 0.5f))
+        }
     }
 
     var showBottomSheet by rememberSaveable { mutableStateOf(false) }
@@ -437,10 +490,12 @@ fun ThreadPage(
                     GlassTopAppBar(
                         title = "",
                         expandable = false,
-                        // Programmatic reply jumps do not update the scroll behavior's contentOffset.
-                        // Use the list's actual overlap state so the progressive band stays visible.
-                        isContentScrolled = activeListState.canScrollBackward ||
-                            (isTwoPane && leftScrollState.value > 0),
+                        // rc04 的 GlassTopAppBar 没有单独的 blurProgress 参数；backgroundAlpha
+                        // 正是渐进带最终 alpha 的乘数，等价于把外部 0f..1f 进度作为最高优先级
+                        // 驱动源（MiuixProgressiveBlurBar.blurProgress 在官方组件里的对应入口）。
+                        // isContentScrolled 只负责玻璃按钮/材质的浮现，不能拿它做 48dp ramp。
+                        isContentScrolled = topBarContentScrolled,
+                        backgroundAlpha = combinedBlurProgress,
                         progressiveBlur = true,
                         backdrop = barBackdrop,
                         scrollBehavior = topAppBarScrollBehavior,
@@ -632,14 +687,14 @@ fun ThreadPage(
                 ProvideNavigator(navigator = navigator) {
                     if (isTwoPane) {
                         ThreadTwoPaneContent(
-                            modifier = Modifier
-                                .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
                             viewModel = viewModel,
                             replyListState = replyListState,
                             leftScrollState = leftScrollState,
                             contentPadding = contentPadding,
                             topAppBarScrollBehavior = topAppBarScrollBehavior,
                             previewThread = previewThread,
+                            onLeftOverscrollChange = { leftOverscrollOffset = it },
+                            onRightOverscrollChange = { rightOverscrollOffset = it },
                         )
                     } else {
                         Container(
@@ -655,6 +710,7 @@ fun ThreadPage(
                                 topAppBarScrollBehavior = topAppBarScrollBehavior,
                                 useStickyHeader = useStickyHeader && !useStickyHeaderWorkaround,
                                 previewThread = previewThread,
+                                onOverscrollOffsetChanged = { rightOverscrollOffset = it },
                             )
                         }
                         // 首楼滚出列表后，item 连同它的共享 key 一起被回收，返回就退化成一
