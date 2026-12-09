@@ -41,6 +41,9 @@ captures/
 *.iml
 .idea/
 
+# Agent tooling caches (CommandCode scratch/taste)
+.commandcode/
+
 # Keystore files
 # Uncomment the following line if you do not want to check your keystore files in.
 *.jks
