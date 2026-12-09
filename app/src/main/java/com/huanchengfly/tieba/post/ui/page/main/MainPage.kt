@@ -88,10 +88,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
@@ -527,6 +531,7 @@ internal fun MiuixRailNavigationSuite(
     state: top.yukonga.miuix.kmp.glass.GlassNavigationRailState? = null,
     onSearchClick: () -> Unit = {},
     railTabs: (@Composable () -> List<GlassNavigationItem>)? = null,
+    railTabSelectedIndex: () -> Int = { -1 },
     onRailTabSelected: (Int) -> Unit = {},
 ) {
     if (state != null) {
@@ -540,57 +545,157 @@ internal fun MiuixRailNavigationSuite(
         // （分割线不占回调下标，见 GlassNavigationRail 的 globalIndex 计算）：
         // 越过主导航范围的回调全部转给页内页签（onRailTabSelected）。
         val secondaryGlobalStart = destinations.size + 1
-        key(destinations, secondaryItems.map { it.icon }) {
-            GlassNavigationRail(
+        val currentDestination = destinations.getOrNull(selectedIndex)
+        // 收起胶囊（CollapsedTop）时页内 TabRow 被 LocalMainTopBarTitleHidden 隐藏、内联
+        // 次级行也随胶囊收起，二级页签只剩「再点一次已选中的 tab」这一条入口。
+        // derivedStateOf 让 morph 的每一帧只重算布尔值，只在「完全收起」这一状态翻转时
+        // 才让标签/点击逻辑重组（展开一开始 expanded=false 不再满足条件，chevron 立即消失）。
+        val isCollapsedSettled by remember(state) {
+            derivedStateOf { !state.expanded && state.progress <= 0f }
+        }
+        val hasSecondaryItems = secondaryItems.isNotEmpty()
+        var showCollapsedSubMenu by remember { mutableStateOf(false) }
+        LaunchedEffect(currentDestination, state.expanded, hasSecondaryItems) {
+            // 换主 tab、展开成侧栏、或该目的地没有二级页签时，弹层必须收起。
+            if (state.expanded || !hasSecondaryItems) showCollapsedSubMenu = false
+        }
+
+        // 收起胶囊的窗口矩形：横向取 state 发布的 collapsedStart / collapsedWidth（相对
+        // rail 的安全区视口，居中），纵向取 collapsedTop + 安全区上内缩。
+        var railBounds by remember { mutableStateOf(Rect.Zero) }
+        val density = LocalDensity.current
+        val railInsets = WindowInsets.systemBars
+            .union(WindowInsets.captionBar)
+            .union(WindowInsets.displayCutout)
+        val railTopInset = with(density) { railInsets.asPaddingValues().calculateTopPadding().toPx() }
+        val capsuleBounds = remember(
+            railBounds,
+            state.collapsedStart,
+            state.collapsedWidth,
+            railTopInset,
+            density,
+        ) {
+            val start = with(density) { state.collapsedStart.toPx() }
+            val width = with(density) { state.collapsedWidth.toPx() }
+            val height = with(density) { GlassNavigationRailDefaults.CollapsedHeight.toPx() }
+            val top = railBounds.top + railTopInset + with(density) { collapsedTop.toPx() }
+            Rect(railBounds.left + start, top, railBounds.left + start + width, top + height)
+        }
+        // 二次菜单锚点：GlassNavigationRail 不发布 per-item bounds，用胶囊矩形减去左侧
+        // 展开钮槽位与右端留白后按项数等分，取选中 tab 的槽位（动态/消息各占一格）。
+        // 弹层只在该 tab 的空格下方展开，不再以整条胶囊的中线定位。
+        val railItemCount = destinations.size + 1
+        val leadingTabWidthPx = with(density) {
+            GlassNavigationBarDefaults.ContentPaddingHorizontal.toPx() +
+                GlassNavigationRailDefaults.CollapsedHeight.toPx()
+        }
+        val railEndPaddingPx = with(density) { 3.dp.toPx() }
+        val tabAnchorBounds = remember(
+            capsuleBounds,
+            selectedIndex,
+            railItemCount,
+            leadingTabWidthPx,
+            railEndPaddingPx,
+        ) {
+            computeTabAnchorBounds(
+                capsuleBounds = capsuleBounds,
+                selectedIndex = selectedIndex,
+                itemCount = railItemCount,
+                leadingWidthPx = leadingTabWidthPx,
+                endPaddingPx = railEndPaddingPx,
+            )
+        }
+
+        Box(modifier = modifier.onGloballyPositioned { railBounds = it.boundsInWindow() }) {
+            key(destinations, secondaryItems.map { it.icon }) {
+                GlassNavigationRail(
                     items = buildList {
-                    destinations.forEach { destination ->
+                        destinations.forEachIndexed { index, destination ->
+                            val baseLabel = stringResource(destination.titleRes)
+                            val hasSubTabs = destination == MainDestination.Explore ||
+                                destination == MainDestination.Notification
+                            // 收起胶囊里，选中的「动态/消息」用 ▾ / ▴ 表示还有一层可展开；
+                            // 展开侧栏后标签恢复纯文字，chevron 不进入 key(...)，开合弹层不重建 rail。
+                            val displayLabel = if (
+                                isCollapsedSettled && index == selectedIndex &&
+                                hasSubTabs && hasSecondaryItems
+                            ) {
+                                "$baseLabel ${if (showCollapsedSubMenu) "▴" else "▾"}"
+                            } else {
+                                baseLabel
+                            }
+                            add(
+                                GlassNavigationItem(
+                                    icon = destination.miuixIcon,
+                                    label = displayLabel,
+                                    contentDescription = baseLabel,
+                                    badge = destination.miuixNotificationBadge(messageCount),
+                                )
+                            )
+                        }
+                        // 展开面板时搜索做进主导航条（末位）；收起胶囊由下方独立圆钮承载，
+                        // 与底部玻璃导航的 trailing action 形态对应。
                         add(
                             GlassNavigationItem(
-                                icon = destination.miuixIcon,
-                                label = stringResource(destination.titleRes),
-                                contentDescription = stringResource(destination.titleRes),
-                                badge = destination.miuixNotificationBadge(messageCount),
+                                icon = AppIcons.Search,
+                                label = stringResource(R.string.title_search),
+                                contentDescription = stringResource(R.string.title_search),
                             )
                         )
-                    }
-                    // 展开面板时搜索做进主导航条（末位）；收起胶囊由下方独立圆钮承载，
-                    // 与底部玻璃导航的 trailing action 形态对应。
-                    add(
-                        GlassNavigationItem(
-                            icon = AppIcons.Search,
-                            label = stringResource(R.string.title_search),
-                            contentDescription = stringResource(R.string.title_search),
-                        )
-                    )
-                },
-                selectedIndex = selectedIndex,
-                onSelect = { index ->
-                    if (index == destinations.size) {
-                        // 主导航末位的搜索项：打开搜索覆盖层，不改变选中目的地。
-                        onSearchClick()
-                        return@GlassNavigationRail
-                    }
-                    val secondaryIndex = index - secondaryGlobalStart
-                    if (secondaryIndex >= 0 && secondaryIndex < secondaryItems.size) {
-                        onRailTabSelected(secondaryIndex)
-                    } else {
-                        destinations.getOrNull(index)?.let { destination ->
-                            if (index == selectedIndex) onReSelect(destination) else onSelect(destination)
+                    },
+                    selectedIndex = selectedIndex,
+                    onSelect = { index ->
+                        when {
+                            index == destinations.size -> {
+                                // 主导航末位的搜索项：打开搜索覆盖层，不改变选中目的地。
+                                showCollapsedSubMenu = false
+                                onSearchClick()
+                            }
+                            index >= secondaryGlobalStart -> {
+                                val secondaryIndex = index - secondaryGlobalStart
+                                if (secondaryIndex in secondaryItems.indices) {
+                                    onRailTabSelected(secondaryIndex)
+                                }
+                            }
+                            else -> destinations.getOrNull(index)?.let { destination ->
+                                if (index == selectedIndex) {
+                                    // 收起胶囊里再点已选中的 tab：有二级页签就开合弹层，
+                                    // 否则保持原来的「滚动到顶」。
+                                    if (isCollapsedSettled && hasSecondaryItems) {
+                                        showCollapsedSubMenu = !showCollapsedSubMenu
+                                    } else {
+                                        onReSelect(destination)
+                                    }
+                                } else {
+                                    showCollapsedSubMenu = false
+                                    onSelect(destination)
+                                }
+                            }
                         }
-                    }
-                },
-            secondaryItems = secondaryItems,
-            backdrop = backdrop,
-            state = state,
-            // 描边走组件默认（GlassEdgeStrokes.forTheme 几何光源 rim：顶部亮、侧缘反光）。
-            // 之前的"黑竖线"根因是采样层透明（边缘把透明像素折射成暗色），捕获层已铺
-            // surface 底色，恢复描边不会再出现黑线。shadow 仍关闭（浅色页面上过重）。
-            modifier = modifier,
-            collapsedTop = collapsedTop,
-            expandContentDescription = "展开导航侧栏",
-            collapseContentDescription = "收起导航侧栏",
-        )
+                    },
+                    secondaryItems = secondaryItems,
+                    backdrop = backdrop,
+                    state = state,
+                    // 描边走组件默认（GlassEdgeStrokes.forTheme 几何光源 rim：顶部亮、侧缘反光）。
+                    // 之前的"黑竖线"根因是采样层透明（边缘把透明像素折射成暗色），捕获层已铺
+                    // surface 底色，恢复描边不会再出现黑线。shadow 仍关闭（浅色页面上过重）。
+                    modifier = Modifier.fillMaxSize(),
+                    collapsedTop = collapsedTop,
+                    expandContentDescription = "展开导航侧栏",
+                    collapseContentDescription = "收起导航侧栏",
+                )
+            }
         }
+
+        RailCollapsedSubMenu(
+            show = showCollapsedSubMenu,
+            onDismissRequest = { showCollapsedSubMenu = false },
+            tabAnchorBounds = tabAnchorBounds,
+            items = secondaryItems,
+            selectedIndex = railTabSelectedIndex(),
+            onSelected = onRailTabSelected,
+            backdrop = backdrop,
+        )
         return
     }
     val uiSettings = LocalUISettings.current
@@ -674,6 +779,41 @@ internal fun MiuixRailNavigationSuite(
             )
         }
     }
+}
+
+/**
+ * 收起胶囊（`CollapsedTop`）里单个主导航 tab 的槽位矩形，供二级弹层定位与缩放原点使用。
+ *
+ * [GlassNavigationRail] 只发布整条胶囊的 `collapsedStart` / `collapsedWidth`，没有 per-item
+ * 坐标。胶囊内的排版是：左端留白 + 展开钮方槽（约等于胶囊高）+ 各 tab 的标签宽度 + 右端留白；
+ * 弹层只服务 `动态` / `消息`，等分槽位的累计误差在 1~6.dp 内，足以把面板压在 tab 上，
+ * 同时保持「不修改 miuix-glass」的约束。
+ *
+ * @param capsuleBounds 整条收起胶囊的窗口矩形。
+ * @param selectedIndex 选中的主导航下标；-1 或越界时退回整条胶囊（弹层不会打开）。
+ * @param itemCount 主导航槽数（目的地 + 末位搜索）。
+ * @param leadingWidthPx 左端留白 + 展开钮方槽的像素宽。
+ * @param endPaddingPx 胶囊右端留白的像素宽。
+ */
+private fun computeTabAnchorBounds(
+    capsuleBounds: Rect,
+    selectedIndex: Int,
+    itemCount: Int,
+    leadingWidthPx: Float,
+    endPaddingPx: Float,
+): Rect {
+    if (capsuleBounds == Rect.Zero || itemCount <= 0 || selectedIndex !in 0 until itemCount) {
+        return capsuleBounds
+    }
+    val tabsAreaWidth = (capsuleBounds.width - leadingWidthPx - endPaddingPx).coerceAtLeast(1f)
+    val tabSlotWidth = tabsAreaWidth / itemCount
+    val tabCenterX = capsuleBounds.left + leadingWidthPx + tabSlotWidth * (selectedIndex + 0.5f)
+    return Rect(
+        left = tabCenterX - tabSlotWidth / 2f,
+        top = capsuleBounds.top,
+        right = tabCenterX + tabSlotWidth / 2f,
+        bottom = capsuleBounds.bottom,
+    )
 }
 
 @Composable
@@ -1057,6 +1197,13 @@ private fun MainNavigationSuiteScaffold(
                                     MainDestination.Explore -> RailPagerSync.exploreSelected = index
                                     MainDestination.Notification -> RailPagerSync.notificationSelected = index
                                     else -> {}
+                                }
+                            },
+                            railTabSelectedIndex = {
+                                when (currentDestination) {
+                                    MainDestination.Explore -> RailPagerSync.exploreSelected
+                                    MainDestination.Notification -> RailPagerSync.notificationSelected
+                                    else -> -1
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
