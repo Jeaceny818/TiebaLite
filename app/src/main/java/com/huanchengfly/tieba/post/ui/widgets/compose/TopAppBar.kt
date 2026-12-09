@@ -337,6 +337,17 @@ fun TopAppBarPaged(
      * 动态页等高。带按固定约束独立测量，**不改栏高、不改 Scaffold innerPadding**。
      */
     blurBandHeight: Dp? = null,
+    /**
+     * 渐进模糊带的显式强度 `0f..1f`，优先级高于 [scrollBehavior] 的 offset ramp。
+     *
+     * 用于「顶栏没有唯一滚动源」的页面：多栏布局（左右两栏各自滚动）、按页签切换列表
+     * （每页一条 LazyListState），以及需要把 `overScrollVertical` 的阻尼位移也算进来的短列表。
+     * 传值时 band alpha 直接取它，[canScrollBackward] 因此只负责玻璃胶囊的浮现，二者互不干扰。
+     *
+     * 仅在 [blurBandHeight] 非空（走自绘渐进带）时生效：官方 `GlassTopAppBar` 路径没有
+     * 这个入口。
+     */
+    blurProgress: (() -> Float)? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     // The Miuix-styled bar is static and ignores its scroll behavior, but pages still attach
@@ -439,6 +450,7 @@ fun TopAppBarPaged(
             MiuixProgressiveBlurBar(
                 backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
+                blurProgress = blurProgress,
                 blurBandHeight = blurBandHeight,
                 isContentScrolled = { contentScrolled },
             ) {

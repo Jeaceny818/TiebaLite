@@ -1,5 +1,8 @@
 package com.huanchengfly.tieba.post.ui.page.threadstore
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,12 +15,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -46,8 +53,8 @@ import com.huanchengfly.tieba.post.ui.page.thread.ThreadFrom
 import com.huanchengfly.tieba.post.ui.page.thread.ThreadResult
 import com.huanchengfly.tieba.post.ui.page.thread.ThreadResultKey
 import com.huanchengfly.tieba.post.ui.page.thread.ThreadSortType
-import com.huanchengfly.tieba.post.ui.miuix.miuixLayerBackdrop
-import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixBarBackdrop
+import com.huanchengfly.tieba.post.ui.miuix.MiuixTopBarBlurBandHeight
+import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixScaffoldBackdrop
 import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixPinnedScrollBehavior
 import top.yukonga.miuix.kmp.basic.Card
 import com.huanchengfly.tieba.post.ui.widgets.compose.BackNavigationIcon
@@ -69,13 +76,36 @@ fun ThreadStorePage(
     navigator: AppNavigator,
     viewModel: ThreadStoreViewModel = hiltViewModel()
 ) {
-    val barBackdrop = rememberMiuixBarBackdrop()
     val lazyListState = rememberLazyListState()
     val scrollBehavior = rememberMiuixPinnedScrollBehavior()
     val coroutineScope = rememberCoroutineScope()
 
+    // 短列表（不满一屏）时 canScrollBackward 恒为 false，上推只有 overScrollVertical 的阻尼
+    // 位移；长列表走 nested scroll 累积的 contentOffset。两者合成 0f..1f 的 48dp 渐入进度。
+    val density = LocalDensity.current
+    val rampDistancePx = remember(density) { with(density) { 48.dp.toPx() } }
+    var overscrollOffset by remember { mutableFloatStateOf(0f) }
+    // 程序化跳转（下拉刷新后 scrollToItem(0)）不经过 nested scroll，offset 停在 0，
+    // 用列表的可回滚状态兜底，避免刷新瞬间模糊带闪断。
+    val maskProgress by animateFloatAsState(
+        targetValue = if (lazyListState.canScrollBackward) 1f else 0f,
+        animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+        label = "ThreadStoreBlurMask",
+    )
+    val blurProgress: () -> Float = {
+        val effectiveOffset =
+            (-scrollBehavior.state.visualContentOffset).coerceAtLeast(0f) +
+                (-overscrollOffset).coerceAtLeast(0f)
+        maxOf((effectiveOffset / rampDistancePx).coerceIn(0f, 1f), maskProgress)
+    }
+
     MyScaffold(
+        // 保留默认 backgroundColor：显式传 Color.Transparent 会让 Scaffold 的容器色和
+        // MyScaffold 内部那层底片一起变透明，页面（含顶栏）直接透出上一页的主页内容。
+        // 顶栏采样 Scaffold 的全屏捕获：页面自建的 rememberMiuixBarBackdrop 在导航重建后
+        // 录制层会失效（模糊凭空消失）。
         topBar = {
+            val barBackdrop = rememberMiuixScaffoldBackdrop()
             TopAppBarPaged(
                 title = {
                     Text(text = stringResource(id = R.string.title_my_collect))
@@ -91,7 +121,16 @@ fun ThreadStorePage(
                 },
                 backdrop = barBackdrop,
                 scrollBehavior = scrollBehavior,
-                canScrollBackward = { lazyListState.canScrollBackward },
+                // 官方顶栏的前景是空的时候（本 wrapper 把标题/按钮叠在自己的 Column 里），
+                // 带会塌到只剩状态栏。显式给「状态栏 + 52dp 行」这条基线，与动态页等高。
+                blurBandHeight = MiuixTopBarBlurBandHeight(),
+                // 显式进度：短列表的上推回弹也算进去，且始终是连续的 48dp 渐入。
+                blurProgress = blurProgress,
+                // 只负责玻璃胶囊/材质浮现。这里可以带上 overscroll，因为 band alpha 已由
+                // blurProgress 接管，mask 不再决定渐入曲线。
+                canScrollBackward = {
+                    lazyListState.canScrollBackward || (-overscrollOffset) > 0.5f
+                },
             )
         },
     ) { contentPadding ->
@@ -122,6 +161,7 @@ fun ThreadStorePage(
                     lazyListState.scrollToItem(0, 0)
                     scrollBehavior.state.contentOffset = 0f
                     scrollBehavior.state.heightOffset = 0f
+                    scrollBehavior.state.overscrollOffset = 0f
                 }
 
                 else -> {
@@ -146,6 +186,9 @@ fun ThreadStorePage(
             isLoading = isRefreshing && isEmpty,
             error = error,
             onReload = viewModel::onRefresh,
+            // StateScreen 只在这三种状态下才应用 screenPadding（见 States.kt 的
+            // onCase(isError || isLoading || isEmpty)），正常内容不会被它裁在栏下缘；
+            // 所以这里照常传 contentPadding，fallback 态也能避开顶栏。
             screenPadding = contentPadding,
         ) {
             val isLoadingMore by viewModel.uiState.collectPartialAsState(
@@ -190,14 +233,10 @@ fun ThreadStorePage(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = contentPadding,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // 静态整页捕获：录在滚动节点上时 band 会采到滚动层，顶部出现错位/重影。
-                        // 不透明底色由 rememberMiuixBarBackdrop 的录制块提供；这里不能再画一层，
-                        // 否则会盖住 PullToRefresh 的指示器文案，并把拉伸胶囊截成平口。
-                        .miuixLayerBackdrop(barBackdrop),
-                ) {
+                // 不再在这里挂 miuixLayerBackdrop：MyScaffold 已经把整页（含内容区底色）
+                // 录入自己的捕获层，页面再录一次只会得到嵌套/自引用的层；顶栏改采样
+                // Scaffold 的那一层（rememberMiuixScaffoldBackdrop）。
+                Box(modifier = Modifier.fillMaxSize()) {
                     // 与信息流（ConcernPage / ForumThreadListPage / TopicDetailPage）同款列表。
                     // 不用 LazyVerticalStaggeredGrid：它在首页首帧会按"只有头部"的旧高度缓存第一项，
                     // 之后不重测，顶部就留下被裁开的半张卡（滚动一次才恢复正常）。
@@ -209,6 +248,9 @@ fun ThreadStorePage(
                             .fillMaxSize()
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
                         state = lazyListState,
+                        // 短列表（不满一屏）时 canScrollBackward 恒为 false，上推只有阻尼回弹；
+                        // 记录它，与 contentOffset 一起折算成顶栏的 48dp 渐入进度。
+                        onOverscrollOffsetChanged = { overscrollOffset = it },
                         contentPadding = contentPadding + PaddingValues(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         isLoading = isLoadingMore,

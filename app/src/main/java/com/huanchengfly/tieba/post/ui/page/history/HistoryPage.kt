@@ -3,6 +3,9 @@ package com.huanchengfly.tieba.post.ui.page.history
 import com.huanchengfly.tieba.post.ui.miuix.AppIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +33,10 @@ import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
@@ -44,6 +49,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,8 +73,8 @@ import com.huanchengfly.tieba.post.theme.ProvideContentColorTextStyle
 import com.huanchengfly.tieba.post.toastShort
 import com.huanchengfly.tieba.post.ui.miuix.SquircleCornerRadius
 import com.huanchengfly.tieba.post.ui.miuix.SquircleShape
-import com.huanchengfly.tieba.post.ui.miuix.miuixLayerBackdrop
-import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixBarBackdrop
+import com.huanchengfly.tieba.post.ui.miuix.MiuixTopBarBlurBandHeight
+import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixScaffoldBackdrop
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import com.huanchengfly.tieba.post.ui.ForumAvatarSharedBoundsKey
 import com.huanchengfly.tieba.post.ui.ForumTitleSharedBoundsKey
@@ -107,6 +113,7 @@ import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixPinnedScrollBehavior
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.FloatingActionButtonDefaults
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRowDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -178,11 +185,37 @@ fun HistoryPage(
 
     val listStates = rememberPagerListStates(tabs.size)
     val pagerState = rememberPagerState { tabs.size }
-    // Feeds the liquid glass fill of the tab row's pills
-    val tabBackdrop = rememberMiuixBarBackdrop()
+
+    // 三个页签各有一条 LazyListState：模糊进度必须跟随 pagerState.currentPage，
+    // 否则切页后会沿用上一页的滚动量。
+    val overscrollOffsets = remember { mutableStateListOf(*Array(tabs.size) { 0f }) }
+    val activeOverscrollOffset = overscrollOffsets[pagerState.currentPage]
+    val activeListState = listStates[pagerState.currentPage]
+
+    val density = LocalDensity.current
+    val rampDistancePx = remember(density) { with(density) { 48.dp.toPx() } }
+
+    // 切页时清掉上一页累积的 contentOffset，避免新页首帧就带着旧页的偏移。
+    LaunchedEffect(pagerState.currentPage) {
+        scrollBehavior.state.contentOffset = 0f
+    }
+
+    val maskProgress by animateFloatAsState(
+        targetValue = if (activeListState.canScrollBackward) 1f else 0f,
+        animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+        label = "HistoryBlurMask",
+    )
+    val blurProgress: () -> Float = {
+        val effectiveOffset =
+            (-scrollBehavior.state.visualContentOffset).coerceAtLeast(0f) +
+                (-activeOverscrollOffset).coerceAtLeast(0f)
+        maxOf((effectiveOffset / rampDistancePx).coerceIn(0f, 1f), maskProgress)
+    }
 
     MyScaffold(
+        // 保留默认 backgroundColor：透明会让页面与顶栏透出上一页内容。
         topBar = {
+            val barBackdrop = rememberMiuixScaffoldBackdrop()
             TopAppBarPaged(
                 title = { Text(text = stringResource(R.string.title_history)) },
                 navigationIcon = {
@@ -218,10 +251,16 @@ fun HistoryPage(
                     )
                 },
                 scrollBehavior = scrollBehavior,
+                // 标题行 + 标签行两段式顶栏：band 覆盖到标签行下缘，列表滚上来时
+                // 标题与胶囊一起由同一条渐变遮住，不再与文字硬碰。
+                blurBandHeight = MiuixTopBarBlurBandHeight() +
+                    GlassSegmentedTabRowDefaults.Height + 16.dp,
+                blurProgress = blurProgress,
                 canScrollBackward = {
-                    sharedTransitionScope?.isTransitionActive != true && listStates[pagerState.currentPage].canScrollBackward
+                    sharedTransitionScope?.isTransitionActive != true &&
+                        (activeListState.canScrollBackward || (-activeOverscrollOffset) > 0.5f)
                 },
-                backdrop = tabBackdrop,
+                backdrop = barBackdrop,
                 content = {
                     AnimatedVisibility(visible = !selectMode) {
                         // 官方 miuix-glass GlassSegmentedTabRow（与动态页同款，34dp）；AGSL
@@ -233,7 +272,7 @@ fun HistoryPage(
                             onSelect = { i ->
                                 coroutineScope.launch { pagerState.animateScrollToPage(i) }
                             },
-                            backdrop = tabBackdrop,
+                            backdrop = barBackdrop,
                         )
                     }
                 },
@@ -258,10 +297,11 @@ fun HistoryPage(
         ProvideNavigator(navigator = navigator) {
             HorizontalPager(
                 state = pagerState,
+                // pager 不再自建捕获层：MyScaffold 已把 content(padding) 整棵树（从 y=0
+                // 起）录入自己的捕获层，顶栏与标签胶囊都采样那一层。
                 modifier = Modifier.onCase(!selectMode) {
                     nestedScroll(scrollBehavior.nestedScrollConnection)
-                }
-                    .miuixLayerBackdrop(tabBackdrop),
+                },
                 key = { it },
                 userScrollEnabled = !selectMode
             ) { index ->
@@ -278,6 +318,7 @@ fun HistoryPage(
                 HistoryColumn(
                     state = listStates[index],
                     contentPadding = contentPadding,
+                    onOverscrollOffsetChanged = { overscrollOffsets[index] = it },
                     pagedItems = pagingData.collectAsLazyPagingItems(),
                     selectedItems = selectedItems,
                     onClick = { it: History ->
@@ -488,6 +529,7 @@ private fun <T : HistoryUiModel> HistoryColumn(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues,
+    onOverscrollOffsetChanged: ((Float) -> Unit)? = null,
     pagedItems: LazyPagingItems<T>,
     selectedItems: SnapshotStateSet<History>,
     onClick: (History) -> Unit,
@@ -496,7 +538,9 @@ private fun <T : HistoryUiModel> HistoryColumn(
     val listItemContentPadding = PaddingValues(10.dp) // ListItem.InteractiveListStartPadding
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().overScrollVertical(),
+        // 短列表（例如只有两个日期分组）上推时没有列表滚动，只有阻尼回弹；
+        // 把回弹量交给顶栏，渐进模糊才会渐入。
+        modifier = modifier.fillMaxSize().overScrollVertical(onOffsetChanged = onOverscrollOffsetChanged),
         state = state,
         contentPadding = contentPadding,
         // Cards need gaps between them; the segmented list this replaced packed rows 1.5dp apart.
