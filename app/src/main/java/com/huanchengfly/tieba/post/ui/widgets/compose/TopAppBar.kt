@@ -348,6 +348,15 @@ fun TopAppBarPaged(
      * 这个入口。
      */
     blurProgress: (() -> Float)? = null,
+    /**
+     * 是否自带渐进模糊带/玻璃底。默认 true（本组件自己承担顶栏背景）。
+     *
+     * 传 false 时只画栏内容（标题 / 返回键 / 按钮 / [content]），背景完全透明，交给外层
+     * 容器（例如把「标题行 + 标签行」当成一整块的 `MiuixProgressiveBlurBar`）统一铺一条
+     * 从 y=0 到底的模糊带。这样两行之间不会出现「标题行已模糊、标签行还没模糊」的
+     * 硬水平接缝，也不会有两层带互相叠加。
+     */
+    drawBand: Boolean = true,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     // The Miuix-styled bar is static and ignores its scroll behavior, but pages still attach
@@ -444,7 +453,11 @@ fun TopAppBarPaged(
     }
 
     CompositionLocalProvider(LocalTopBarScrolled provides { contentScrolled }) {
-        if (blurBandHeight != null && backdrop != null) {
+        if (!drawBand) {
+            // 外层容器已铺统一模糊带：这里只出栏内容，背景透明，避免双层带叠加或
+            // 内层不透明底盖住外层模糊。
+            barContent(modifier.fillMaxWidth())
+        } else if (blurBandHeight != null && backdrop != null) {
             // 自绘渐进带：官方几何（(前景 + 20dp) × 1.2）+ 传入基线钳制。带与前景是 Layout 的两个
             // 子项，带按固定约束独立测量，宿主高度只由前景决定 —— 栏高与 Scaffold innerPadding 不变。
             MiuixProgressiveBlurBar(

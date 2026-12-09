@@ -73,6 +73,7 @@ import com.huanchengfly.tieba.post.theme.ProvideContentColorTextStyle
 import com.huanchengfly.tieba.post.toastShort
 import com.huanchengfly.tieba.post.ui.miuix.SquircleCornerRadius
 import com.huanchengfly.tieba.post.ui.miuix.SquircleShape
+import com.huanchengfly.tieba.post.ui.miuix.MiuixProgressiveBlurBar
 import com.huanchengfly.tieba.post.ui.miuix.MiuixTopBarBlurBandHeight
 import com.huanchengfly.tieba.post.ui.miuix.rememberMiuixScaffoldBackdrop
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -211,72 +212,97 @@ fun HistoryPage(
                 (-activeOverscrollOffset).coerceAtLeast(0f)
         maxOf((effectiveOffset / rampDistancePx).coerceIn(0f, 1f), maskProgress)
     }
+    // 整块头部（标题行 + 标签行）共用同一个「内容已离开静止位」信号：
+    // 玻璃胶囊/材质浮现与模糊强度都看它，避免切换页签时两行状态不一致。
+    val topBarContentScrolled by remember(pagerState.currentPage) {
+        derivedStateOf {
+            sharedTransitionScope?.isTransitionActive != true &&
+                (activeListState.canScrollBackward || (-activeOverscrollOffset) > 0.5f)
+        }
+    }
 
     MyScaffold(
         // 保留默认 backgroundColor：透明会让页面与顶栏透出上一页内容。
         topBar = {
             val barBackdrop = rememberMiuixScaffoldBackdrop()
-            TopAppBarPaged(
-                title = { Text(text = stringResource(R.string.title_history)) },
-                navigationIcon = {
-                    if (sharedTransitionScope?.isTransitionActive != true) {
-                        BackNavigationIcon(onBackPressed = navigator::navigateUp)
-                    } else {
-                        Spacer(modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp))
-                    }
-                },
-                actions = {
-                    val deleteVisible by remember { derivedStateOf { isUpdating || selectMode } }
-                    FadedVisibility(visible = deleteVisible) {
-                        DeleteIconButton(deleting = isUpdating, enabled = selectedItems.isNotEmpty()) {
-                            selectMode = false
-                            viewModel.onDelete(selectedItems.toList())
-                            selectedItems.clear()
-                        }
-                    }
-
-                    ClickMenu(
-                        menuContent = {
-                            TextIconMenuItem(
-                                text = stringResource(R.string.button_clear_all),
-                                icon = AppIcons.Clear,
-                                enabled = !isUpdating,
-                            ) {
-                                viewModel.onDeleteAll()
-                                context.toastShort(R.string.toast_clear_success)
-                                navigator.navigateUp()
+            // 标题行 + 标签行合成一个整块头部，由外层一条渐进模糊带统一遮住：
+            // 若只在 TopAppBarPaged 上铺带，带的底边正好落在两行之间，卡片滚到
+            // 「标签行上沿」会出现一道硬水平接缝（上半张已糊、下半张还是清晰）。
+            // 这里把带的高度覆盖到标签行下缘，并让 TopAppBarPaged 不再自绘（drawBand = false）。
+            val headerBandHeight = MiuixTopBarBlurBandHeight() +
+                GlassSegmentedTabRowDefaults.Height + 16.dp
+            MiuixProgressiveBlurBar(
+                backdrop = barBackdrop,
+                blurProgress = blurProgress,
+                blurBandHeight = headerBandHeight,
+                isContentScrolled = { topBarContentScrolled },
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBarPaged(
+                        title = { Text(text = stringResource(R.string.title_history)) },
+                        // 与 我的收藏 / 一键签到 对齐：标题居中。
+                        titleHorizontalAlignment = Alignment.CenterHorizontally,
+                        navigationIcon = {
+                            if (sharedTransitionScope?.isTransitionActive != true) {
+                                // BackNavigationIcon 走 GlassTopBarScrollIcon：亮面玻璃胶囊，
+                                // 与 我的收藏 完全同源，不要换成自绘的暗色圆底。
+                                BackNavigationIcon(onBackPressed = navigator::navigateUp)
+                            } else {
+                                Spacer(modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp))
                             }
                         },
-                        content = MoreMenuItem,
+                        actions = {
+                            val deleteVisible by remember { derivedStateOf { isUpdating || selectMode } }
+                            FadedVisibility(visible = deleteVisible) {
+                                DeleteIconButton(deleting = isUpdating, enabled = selectedItems.isNotEmpty()) {
+                                    selectMode = false
+                                    viewModel.onDelete(selectedItems.toList())
+                                    selectedItems.clear()
+                                }
+                            }
+
+                            ClickMenu(
+                                menuContent = {
+                                    TextIconMenuItem(
+                                        text = stringResource(R.string.button_clear_all),
+                                        icon = AppIcons.Clear,
+                                        enabled = !isUpdating,
+                                    ) {
+                                        viewModel.onDeleteAll()
+                                        context.toastShort(R.string.toast_clear_success)
+                                        navigator.navigateUp()
+                                    }
+                                },
+                                content = MoreMenuItem,
+                            )
+                        },
+                        scrollBehavior = scrollBehavior,
+                        blurProgress = blurProgress,
+                        canScrollBackward = {
+                            sharedTransitionScope?.isTransitionActive != true &&
+                                (activeListState.canScrollBackward || (-activeOverscrollOffset) > 0.5f)
+                        },
+                        backdrop = barBackdrop,
+                        // 外面已铺好整块头部模糊带，这里只画栏内容。
+                        drawBand = false,
+                        content = {
+                            AnimatedVisibility(visible = !selectMode) {
+                                // 官方 miuix-glass GlassSegmentedTabRow（与动态页同款，34dp）；
+                                // AGSL 不可用的设备回退官方 miuix-ui TabRow 的平面形态
+                                val historyTabs = tabs.map { stringResource(it) }
+                                AppSegmentedTabRow(
+                                    tabs = historyTabs,
+                                    selectedIndex = pagerState.currentPage,
+                                    onSelect = { i ->
+                                        coroutineScope.launch { pagerState.animateScrollToPage(i) }
+                                    },
+                                    backdrop = barBackdrop,
+                                )
+                            }
+                        },
                     )
-                },
-                scrollBehavior = scrollBehavior,
-                // 标题行 + 标签行两段式顶栏：band 覆盖到标签行下缘，列表滚上来时
-                // 标题与胶囊一起由同一条渐变遮住，不再与文字硬碰。
-                blurBandHeight = MiuixTopBarBlurBandHeight() +
-                    GlassSegmentedTabRowDefaults.Height + 16.dp,
-                blurProgress = blurProgress,
-                canScrollBackward = {
-                    sharedTransitionScope?.isTransitionActive != true &&
-                        (activeListState.canScrollBackward || (-activeOverscrollOffset) > 0.5f)
-                },
-                backdrop = barBackdrop,
-                content = {
-                    AnimatedVisibility(visible = !selectMode) {
-                        // 官方 miuix-glass GlassSegmentedTabRow（与动态页同款，34dp）；AGSL
-                        // 不可用的设备回退官方 miuix-ui TabRow 的平面形态
-                        val historyTabs = tabs.map { stringResource(it) }
-                        AppSegmentedTabRow(
-                            tabs = historyTabs,
-                            selectedIndex = pagerState.currentPage,
-                            onSelect = { i ->
-                                coroutineScope.launch { pagerState.animateScrollToPage(i) }
-                            },
-                            backdrop = barBackdrop,
-                        )
-                    }
-                },
-            )
+                }
+            }
         },
         snackbarHostState = snackbarHostState,
         floatingActionButton = {
