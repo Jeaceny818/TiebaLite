@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -487,11 +488,6 @@ fun StateScreenScope.ThreadTwoPaneContent(
 
     // 左栏配图限高：不超过视口高度的 55%，超出部分裁剪（澎湃OS 大屏规范：配图高度需限制占屏比）。
     val mediaMaxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.55f
-    // 右栏在 expansion() 展开初期轻量渐显，避免容器宽度尚未撑开时两栏文本瞬时重排闪烁。
-    val replyPaneAlpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        replyPaneAlpha.animateTo(1f, tween(180))
-    }
 
     // 顶栏渐进模糊：外层 Row 不能吃掉顶栏内边距——否则两个滚动容器会被裁在 Row 顶边，
     // 内容滚不进 GlassTopAppBar 的 barBackdrop 采样区，只剩一条硬切线。顶栏内边距下放到各自的
@@ -499,6 +495,9 @@ fun StateScreenScope.ThreadTwoPaneContent(
     Row(
         modifier = modifier
             .fillMaxSize()
+            // 双栏必须裁在自己的矩形里：展开/收起时 NavExpansionPreset 会把整页缩放到源卡片
+            // 的圆角矩形，未裁剪的栏内容会溢出圆角、并在 70% 缩放的画面上留下半透明边缘。
+            .clipToBounds()
             .padding(
                 start = 16.dp,
                 end = 16.dp,
@@ -590,7 +589,6 @@ fun StateScreenScope.ThreadTwoPaneContent(
                 .weight(0.58f)
                 .fillMaxHeight()
                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
-                .graphicsLayer { alpha = replyPaneAlpha.value }
         ) {
             SwipeUpLazyLoadColumn(
                 modifier = Modifier.fillMaxSize(),

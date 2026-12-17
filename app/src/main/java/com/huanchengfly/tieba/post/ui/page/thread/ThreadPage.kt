@@ -574,7 +574,6 @@ fun ThreadPage(
             },
             snackbarHostState = snackbarHostState,
             snackbarHost = { SwipeToDismissSnackbarHost(hostState = snackbarHostState) },
-            backgroundColor = Color.Transparent,
         ) { padding ->
 
         // 弹窗必须组合在 Scaffold 内部：GlassDialog 走 Scaffold 提供的 LocalDialogStates 渲染通道，

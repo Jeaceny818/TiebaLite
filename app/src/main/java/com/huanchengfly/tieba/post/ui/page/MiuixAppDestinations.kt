@@ -1,6 +1,9 @@
 package com.huanchengfly.tieba.post.ui.page
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.huanchengfly.tieba.post.ui.common.AppNavigator
 import com.huanchengfly.tieba.post.ui.page.chat.ChatPage
@@ -52,6 +55,7 @@ import androidx.compose.runtime.Composable
 import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import com.huanchengfly.tieba.post.ui.miuix.navDepthBlurBackdrop
 import com.huanchengfly.tieba.post.ui.page.Destination
 
 /**
@@ -61,7 +65,9 @@ import com.huanchengfly.tieba.post.ui.page.Destination
  * androidx host (`Main`'s nested tab host, the Settings sub-graph, the `Login` dialog and
  * `Welcome`'s popUpTo(graph)) are registered by whichever host still owns them.
  */
-internal fun NavEntryBuilder.appDestinations(navigator: AppNavigator) {
+internal fun NavEntryBuilder.appDestinations(
+    navigator: AppNavigator,
+) {
     entry<Destination.DetailRoot> { }
 
     entry<Destination.AppTheme> {
@@ -128,6 +134,9 @@ internal fun NavEntryBuilder.appDestinations(navigator: AppNavigator) {
     // Container colour is left unspecified: the host supplies it through
     // NavDisplayEffects.backdropColor (a composable context), which Expansion resolves after the
     // route-level value.
+    //
+    // 手机、平板双栏一律保留「一镜到底」的组件展开：源矩形由 navTransitionSource 记录，
+    // 曲线/圆角/交叉淡入全部交给 NavExpansionPreset，这里不做任何 tween / scale / alpha 覆盖。
     entry<Destination.Thread>(
         transition = NavTransitions.expansion(),
     ) { route ->
@@ -230,10 +239,15 @@ internal fun NavEntryBuilder.allDestinations(
         // it hides the moment another destination covers the main page, and only comes back once the
         // navigation motion itself has finished (`isRunning` stays true through gesture + settle).
         val navScope = LocalNavTransitionScope.current
-        MainPage(
-            navigator = navigator,
-            transitionSettled = isMainOnTop() && !navScope.isRunning,
-        )
+        // 主页在「帖子页从卡片长大」的整个过程里充当背景层：模糊 + 缩到 96% + 轻微压暗，
+        // 让前景的不透明卡片和数据流明显分离；进度直接用 miuix-nav 的 relativeDepth，
+        // 拖动预测返回时也逐帧跟手，静止/完全覆盖时零开销。
+        Box(modifier = Modifier.fillMaxSize().navDepthBlurBackdrop()) {
+            MainPage(
+                navigator = navigator,
+                transitionSettled = isMainOnTop() && !navScope.isRunning,
+            )
+        }
     }
 
     entry<Destination.Welcome> { WelcomeScreen(navigator) }

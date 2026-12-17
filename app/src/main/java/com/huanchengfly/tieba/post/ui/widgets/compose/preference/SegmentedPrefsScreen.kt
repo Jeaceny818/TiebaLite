@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.size
@@ -18,6 +19,7 @@ import top.yukonga.miuix.kmp.basic.NumberPicker
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -696,13 +698,24 @@ fun <T> SegmentedPrefsScreen(
     }
 
     Container {
+        // 内容装得下一屏时列表本来就没有可滚动范围：此时如果还挂着 overScrollVertical，
+        // 手指一拖会把**整页内容**上下平移（并裁掉顶/底边），松手再弹回来——看起来就像
+        // 「这一页滑不动还乱晃」。所以回弹只在列表真的能滚的时候才启用。
+        val listState = rememberLazyListState()
+        val canScroll by remember(listState) {
+            derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+        }
         LazyColumn(
+            state = listState,
             modifier = modifier
                 // 官方 pageScrollModifiers 顺序：overScroll 外、nestedScroll 内。
                 // 行为挂在祖先容器上时，顶部下拉会先被回弹消费——顶栏收不回去、模糊闪没。
                 .then(
                     if (scrollEnabled) {
-                        Modifier.overScrollVertical(onOffsetChanged = onOffsetChanged)
+                        Modifier.overScrollVertical(
+                            onOffsetChanged = onOffsetChanged,
+                            isEnabled = { canScroll },
+                        )
                     } else {
                         Modifier
                     }
@@ -746,11 +759,20 @@ fun SegmentedTextPrefsScreen(
     }
 
     Container {
+        // 同 SegmentedPrefsScreen：没有可滚动范围就不挂回弹，避免整页被拖着上下平移。
+        val listState = rememberLazyListState()
+        val canScroll by remember(listState) {
+            derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+        }
         LazyColumn(
+            state = listState,
             modifier = modifier
                 // 官方 pageScrollModifiers 顺序：overScroll 外、nestedScroll 内。
                 // 行为挂在祖先容器上时，顶部下拉会先被回弹消费——顶栏收不回去、模糊闪没。
-                .overScrollVertical(onOffsetChanged = onOffsetChanged)
+                .overScrollVertical(
+                    onOffsetChanged = onOffsetChanged,
+                    isEnabled = { canScroll },
+                )
                 .then(
                     if (scrollBehavior != null) {
                         Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)

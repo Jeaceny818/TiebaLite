@@ -425,6 +425,12 @@ internal fun SettingsTopBar(
     onBack: (() -> Unit)? = null,
     /** 显式指定「内容是否已滚动」；null 时沿用 GlassTopAppBar 依据 scrollBehavior 的推断。 */
     scrolled: Boolean? = null,
+    /**
+     * 大标题折叠开关。设置系页面全部是压入栈的二级页，默认 false 与官方约定一致：
+     * 静止态直接是居中的紧凑小标题，不做 32sp 大标题收起（否则「一键签到」会收起、
+     * 「我的收藏 / 浏览记录」不会，同一层级的动效就对不上）。
+     */
+    expandable: Boolean = false,
     /** 固定在标题下方的官方顶栏内容，例如设置搜索框。 */
     bottomContent: @Composable () -> Unit = {},
 ) {
@@ -433,6 +439,7 @@ internal fun SettingsTopBar(
             title = title,
             isContentScrolled = scrolled,
             modifier = modifier,
+            expandable = expandable,
             progressiveBlur = true,
             backdrop = backdrop,
             scrollBehavior = scrollBehavior,
@@ -444,6 +451,7 @@ internal fun SettingsTopBar(
     GlassTopAppBar(
         title = title,
         modifier = modifier,
+        expandable = expandable,
         progressiveBlur = true,
         backdrop = backdrop,
         scrollBehavior = scrollBehavior,

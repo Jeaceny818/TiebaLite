@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,23 +81,14 @@ fun ThreadStorePage(
     val scrollBehavior = rememberMiuixPinnedScrollBehavior()
     val coroutineScope = rememberCoroutineScope()
 
-    // 短列表（不满一屏）时 canScrollBackward 恒为 false，上推只有 overScrollVertical 的阻尼
-    // 位移；长列表走 nested scroll 累积的 contentOffset。两者合成 0f..1f 的 48dp 渐入进度。
-    val density = LocalDensity.current
-    val rampDistancePx = remember(density) { with(density) { 48.dp.toPx() } }
+    // 短列表（不满一屏）时 canScrollBackward 恒为 false，上推只有 overScrollVertical 的
+    // 阻尼位移；把回弹也算进来，胶囊浮现与渐进带才会在短列表上推时亮起。
+    // 用 derivedStateOf 收敛成布尔，避免每像素重组顶栏、也避免在 0 附近抖动。
     var overscrollOffset by remember { mutableFloatStateOf(0f) }
-    // 程序化跳转（下拉刷新后 scrollToItem(0)）不经过 nested scroll，offset 停在 0，
-    // 用列表的可回滚状态兜底，避免刷新瞬间模糊带闪断。
-    val maskProgress by animateFloatAsState(
-        targetValue = if (lazyListState.canScrollBackward) 1f else 0f,
-        animationSpec = tween(durationMillis = 100, easing = LinearEasing),
-        label = "ThreadStoreBlurMask",
-    )
-    val blurProgress: () -> Float = {
-        val effectiveOffset =
-            (-scrollBehavior.state.visualContentOffset).coerceAtLeast(0f) +
-                (-overscrollOffset).coerceAtLeast(0f)
-        maxOf((effectiveOffset / rampDistancePx).coerceIn(0f, 1f), maskProgress)
+    val isContentScrolled by remember(lazyListState) {
+        derivedStateOf {
+            lazyListState.canScrollBackward || (-overscrollOffset) > 0.5f
+        }
     }
 
     MyScaffold(
@@ -105,11 +97,8 @@ fun ThreadStorePage(
         // 顶栏采样 Scaffold 的全屏捕获：页面自建的 rememberMiuixBarBackdrop 在导航重建后
         // 录制层会失效（模糊凭空消失）。
         topBar = {
-            val barBackdrop = rememberMiuixScaffoldBackdrop()
             TopAppBarPaged(
-                title = {
-                    Text(text = stringResource(id = R.string.title_my_collect))
-                },
+                title = stringResource(id = R.string.title_my_collect),
                 titleHorizontalAlignment = Alignment.CenterHorizontally,
                 navigationIcon = {
                     BackNavigationIcon(onBackPressed = navigator::navigateUp)
@@ -119,18 +108,10 @@ fun ThreadStorePage(
                 actions = {
                     Spacer(modifier = Modifier.width(48.dp))
                 },
-                backdrop = barBackdrop,
+                backdrop = rememberMiuixScaffoldBackdrop(),
                 scrollBehavior = scrollBehavior,
-                // 官方顶栏的前景是空的时候（本 wrapper 把标题/按钮叠在自己的 Column 里），
-                // 带会塌到只剩状态栏。显式给「状态栏 + 52dp 行」这条基线，与动态页等高。
-                blurBandHeight = MiuixTopBarBlurBandHeight(),
-                // 显式进度：短列表的上推回弹也算进去，且始终是连续的 48dp 渐入。
-                blurProgress = blurProgress,
-                // 只负责玻璃胶囊/材质浮现。这里可以带上 overscroll，因为 band alpha 已由
-                // blurProgress 接管，mask 不再决定渐入曲线。
-                canScrollBackward = {
-                    lazyListState.canScrollBackward || (-overscrollOffset) > 0.5f
-                },
+                // 背景、渐进带、胶囊材质与浮现动效全部走官方 GlassTopAppBar。
+                isContentScrolled = { isContentScrolled },
             )
         },
     ) { contentPadding ->

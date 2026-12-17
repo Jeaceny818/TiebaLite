@@ -190,119 +190,89 @@ fun HistoryPage(
     // 三个页签各有一条 LazyListState：模糊进度必须跟随 pagerState.currentPage，
     // 否则切页后会沿用上一页的滚动量。
     val overscrollOffsets = remember { mutableStateListOf(*Array(tabs.size) { 0f }) }
-    val activeOverscrollOffset = overscrollOffsets[pagerState.currentPage]
-    val activeListState = listStates[pagerState.currentPage]
 
-    val density = LocalDensity.current
-    val rampDistancePx = remember(density) { with(density) { 48.dp.toPx() } }
-
-    // 切页时清掉上一页累积的 contentOffset，避免新页首帧就带着旧页的偏移。
-    LaunchedEffect(pagerState.currentPage) {
-        scrollBehavior.state.contentOffset = 0f
-    }
-
-    val maskProgress by animateFloatAsState(
-        targetValue = if (activeListState.canScrollBackward) 1f else 0f,
-        animationSpec = tween(durationMillis = 100, easing = LinearEasing),
-        label = "HistoryBlurMask",
-    )
-    val blurProgress: () -> Float = {
-        val effectiveOffset =
-            (-scrollBehavior.state.visualContentOffset).coerceAtLeast(0f) +
-                (-activeOverscrollOffset).coerceAtLeast(0f)
-        maxOf((effectiveOffset / rampDistancePx).coerceIn(0f, 1f), maskProgress)
-    }
-    // 整块头部（标题行 + 标签行）共用同一个「内容已离开静止位」信号：
-    // 玻璃胶囊/材质浮现与模糊强度都看它，避免切换页签时两行状态不一致。
-    val topBarContentScrolled by remember(pagerState.currentPage) {
+    // 短列表（只有两个日期分组）上推时没有列表滚动，只有阻尼回弹；
+    // 两者合成一个布尔交给官方 GlassTopAppBar，驱动胶囊浮现与渐进带。
+    // derivedStateOf 收敛成布尔：不让顶栏跟着每像素重组，也不会在 0 附近抖动。
+    val isContentScrolled by remember(pagerState) {
         derivedStateOf {
+            val page = pagerState.currentPage
             sharedTransitionScope?.isTransitionActive != true &&
-                (activeListState.canScrollBackward || (-activeOverscrollOffset) > 0.5f)
+                (listStates[page].canScrollBackward || (-overscrollOffsets[page]) > 0.5f)
         }
     }
 
     MyScaffold(
         // 保留默认 backgroundColor：透明会让页面与顶栏透出上一页内容。
         topBar = {
-            val barBackdrop = rememberMiuixScaffoldBackdrop()
-            // 标题行 + 标签行合成一个整块头部，由外层一条渐进模糊带统一遮住：
-            // 若只在 TopAppBarPaged 上铺带，带的底边正好落在两行之间，卡片滚到
-            // 「标签行上沿」会出现一道硬水平接缝（上半张已糊、下半张还是清晰）。
-            // 这里把带的高度覆盖到标签行下缘，并让 TopAppBarPaged 不再自绘（drawBand = false）。
-            val headerBandHeight = MiuixTopBarBlurBandHeight() +
-                GlassSegmentedTabRowDefaults.Height + 16.dp
-            MiuixProgressiveBlurBar(
-                backdrop = barBackdrop,
-                blurProgress = blurProgress,
-                blurBandHeight = headerBandHeight,
-                isContentScrolled = { topBarContentScrolled },
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TopAppBarPaged(
-                        title = { Text(text = stringResource(R.string.title_history)) },
-                        // 与 我的收藏 / 一键签到 对齐：标题居中。
-                        titleHorizontalAlignment = Alignment.CenterHorizontally,
-                        navigationIcon = {
-                            if (sharedTransitionScope?.isTransitionActive != true) {
-                                // BackNavigationIcon 走 GlassTopBarScrollIcon：亮面玻璃胶囊，
-                                // 与 我的收藏 完全同源，不要换成自绘的暗色圆底。
-                                BackNavigationIcon(onBackPressed = navigator::navigateUp)
-                            } else {
-                                Spacer(modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp))
-                            }
-                        },
-                        actions = {
-                            val deleteVisible by remember { derivedStateOf { isUpdating || selectMode } }
-                            FadedVisibility(visible = deleteVisible) {
-                                DeleteIconButton(deleting = isUpdating, enabled = selectedItems.isNotEmpty()) {
-                                    selectMode = false
-                                    viewModel.onDelete(selectedItems.toList())
-                                    selectedItems.clear()
-                                }
-                            }
+            TopAppBarPaged(
+                title = stringResource(R.string.title_history),
+                // 与 我的收藏 / 一键签到 对齐：标题居中。
+                titleHorizontalAlignment = Alignment.CenterHorizontally,
+                navigationIcon = {
+                    if (sharedTransitionScope?.isTransitionActive != true) {
+                        // BackNavigationIcon 走 GlassTopBarScrollIcon：亮面玻璃胶囊，
+                        // 与 我的收藏 完全同源，不要换成自绘的暗色圆底。
+                        BackNavigationIcon(onBackPressed = navigator::navigateUp)
+                    } else {
+                        Spacer(modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp))
+                    }
+                },
+                actions = {
+                    val deleteVisible by remember { derivedStateOf { isUpdating || selectMode } }
+                    FadedVisibility(visible = deleteVisible) {
+                        DeleteIconButton(deleting = isUpdating, enabled = selectedItems.isNotEmpty()) {
+                            selectMode = false
+                            viewModel.onDelete(selectedItems.toList())
+                            selectedItems.clear()
+                        }
+                    }
 
-                            ClickMenu(
-                                menuContent = {
-                                    TextIconMenuItem(
-                                        text = stringResource(R.string.button_clear_all),
-                                        icon = AppIcons.Clear,
-                                        enabled = !isUpdating,
-                                    ) {
-                                        viewModel.onDeleteAll()
-                                        context.toastShort(R.string.toast_clear_success)
-                                        navigator.navigateUp()
-                                    }
-                                },
-                                content = MoreMenuItem,
-                            )
-                        },
-                        scrollBehavior = scrollBehavior,
-                        blurProgress = blurProgress,
-                        canScrollBackward = {
-                            sharedTransitionScope?.isTransitionActive != true &&
-                                (activeListState.canScrollBackward || (-activeOverscrollOffset) > 0.5f)
-                        },
-                        backdrop = barBackdrop,
-                        // 外面已铺好整块头部模糊带，这里只画栏内容。
-                        drawBand = false,
-                        content = {
-                            AnimatedVisibility(visible = !selectMode) {
-                                // 官方 miuix-glass GlassSegmentedTabRow（与动态页同款，34dp）；
-                                // AGSL 不可用的设备回退官方 miuix-ui TabRow 的平面形态
-                                val historyTabs = tabs.map { stringResource(it) }
-                                AppSegmentedTabRow(
-                                    tabs = historyTabs,
-                                    selectedIndex = pagerState.currentPage,
-                                    onSelect = { i ->
-                                        coroutineScope.launch { pagerState.animateScrollToPage(i) }
-                                    },
-                                    backdrop = barBackdrop,
-                                )
+                    ClickMenu(
+                        menuContent = {
+                            TextIconMenuItem(
+                                text = stringResource(R.string.button_clear_all),
+                                icon = AppIcons.Clear,
+                                enabled = !isUpdating,
+                            ) {
+                                viewModel.onDeleteAll()
+                                context.toastShort(R.string.toast_clear_success)
+                                navigator.navigateUp()
                             }
                         },
+                        content = MoreMenuItem,
                     )
-                }
-            }
+                },
+                // 标签行进官方 bottomContent：官方把它的高度计入带高与渐变起点，
+                // 卡片滚过时整块头部（标题行 + 标签行）是一条连续模糊带，
+                // 不会在标签行上沿出现硬接缝。
+                bottomContent = {
+                    AnimatedVisibility(visible = !selectMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            // 官方 miuix-glass GlassSegmentedTabRow（与动态页同款，34dp）；
+                            // AGSL 不可用的设备回退官方 miuix-ui TabRow 的平面形态
+                            val historyTabs = tabs.map { stringResource(it) }
+                            AppSegmentedTabRow(
+                                tabs = historyTabs,
+                                selectedIndex = pagerState.currentPage,
+                                onSelect = { i ->
+                                    coroutineScope.launch { pagerState.animateScrollToPage(i) }
+                                },
+                                // 胶囊采样 Scaffold 的全屏捕获：玻璃底片不再由本页自建。
+                                backdrop = rememberMiuixScaffoldBackdrop(),
+                            )
+                        }
+                    }
+                },
+                backdrop = rememberMiuixScaffoldBackdrop(),
+                scrollBehavior = scrollBehavior,
+                isContentScrolled = { isContentScrolled },
+            )
         },
         snackbarHostState = snackbarHostState,
         floatingActionButton = {

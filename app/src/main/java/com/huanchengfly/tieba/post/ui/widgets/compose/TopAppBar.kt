@@ -88,6 +88,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -110,7 +111,6 @@ import com.huanchengfly.tieba.post.theme.createTopAppBarColors
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import com.huanchengfly.tieba.post.ui.miuix.MiuixProgressiveBlurBar
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 
@@ -300,6 +300,61 @@ fun TopAppBar(
     )
 
 /**
+ * 二级页标题的统一排版：与官方 `GlassTopAppBar` 的紧凑标题逐项一致——Miuix `title3` 字号、
+ * `FontWeight.Medium` 字重、单行、超出省略。
+ *
+ * 必须显式传 `style`。Miuix `Text` 的默认样式取自 `LocalTextStyles.current.main`（正文样式），
+ * 而 `LocalTextStyles` 是 miuix-ui 内部的 CompositionLocal，宿主无法从外部 provide，
+ * 因此「给 Text 包一层 LocalTextStyle」这种写法对 Miuix 文本没有任何作用。
+ */
+@Composable
+private fun PageTitle(text: String) {
+    Text(
+        text = text,
+        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.title3.copy(
+            fontWeight = FontWeight.Medium,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * [TopAppBarPaged] 的字符串标题重载：用 [PageTitle] 自绘标题，字号/字重/截断都与官方顶栏对齐。
+ * 需要自定义标题排版（例如带副标题、可点击标题）时改用 composable 标题重载。
+ * */
+@Composable
+fun TopAppBarPaged(
+    modifier: Modifier = Modifier,
+    title: String,
+    titleHorizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    colors: TopAppBarColors = TiebaLiteTheme.topAppBarColors,
+    scrollBehavior: MiuixScrollBehaviorState? = null,
+    canScrollBackward: () -> Boolean = { false },
+    backdrop: LayerBackdrop? = null,
+    expandable: Boolean = false,
+    bottomContent: @Composable () -> Unit = {},
+    isContentScrolled: (() -> Boolean)? = null,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
+) = TopAppBarPaged(
+    modifier = modifier,
+    title = { PageTitle(title) },
+    titleHorizontalAlignment = titleHorizontalAlignment,
+    navigationIcon = navigationIcon,
+    actions = actions,
+    colors = colors,
+    scrollBehavior = scrollBehavior,
+    canScrollBackward = canScrollBackward,
+    backdrop = backdrop,
+    expandable = expandable,
+    bottomContent = bottomContent,
+    isContentScrolled = isContentScrolled,
+    content = content,
+)
+
+/**
  * Top app bar for paged scrollable contents.
  *
  * Rendered with HyperOS (Miuix) tokens: Miuix surface background, 64 dp bar row below the status
@@ -329,34 +384,25 @@ fun TopAppBarPaged(
     canScrollBackward: () -> Boolean = { false },
     backdrop: LayerBackdrop? = null,
     /**
-     * 渐进模糊带高度覆盖。null（默认）走官方 `GlassTopAppBar`，带高由它自己量的前景决定；
-     * 传值时改用自绘的 [MiuixProgressiveBlurBar]（官方几何/scrim 同构），带高按传入值钳制。
-     *
-     * 用途：官方顶栏的前景是空的时候（本 wrapper 把标题/按钮叠在自己的 Column 里），
-     * 带会塌到只剩状态栏；页面显式传入「状态栏 + 52dp 行 → (前景+20dp)×1.2」这条基线即可与
-     * 动态页等高。带按固定约束独立测量，**不改栏高、不改 Scaffold innerPadding**。
+     * 是否进入官方大标题折叠模式。默认 false：本组件是二级页共用的顶栏，而
+     * `GlassTopAppBar` 自己的默认值是 true（32sp 大标题 + 收起动效）；二级页一律钉住小标题，
+     * 才不会出现「一键签到会收起、我的收藏不会」这种同一层级的动效不一致。
      */
-    blurBandHeight: Dp? = null,
+    expandable: Boolean = false,
     /**
-     * 渐进模糊带的显式强度 `0f..1f`，优先级高于 [scrollBehavior] 的 offset ramp。
+     * 多行头部（例如「标题行 + 分段标签行」）的第二行。
      *
-     * 用于「顶栏没有唯一滚动源」的页面：多栏布局（左右两栏各自滚动）、按页签切换列表
-     * （每页一条 LazyListState），以及需要把 `overScrollVertical` 的阻尼位移也算进来的短列表。
-     * 传值时 band alpha 直接取它，[canScrollBackward] 因此只负责玻璃胶囊的浮现，二者互不干扰。
-     *
-     * 仅在 [blurBandHeight] 非空（走自绘渐进带）时生效：官方 `GlassTopAppBar` 路径没有
-     * 这个入口。
+     * 直接进官方 `GlassTopAppBar` 的 `bottomContent` 槽：官方会把这一行的高度计入渐进带
+     * （`bandHeight = max(前景高, 状态栏 + 52dp + bottomContentHeight) + overhang`），
+     * 并据此抬高渐变起点 `startFraction`，因此列表滚过时整块头部是一条连续的模糊带，
+     * 不会在两行之间出现硬水平接缝。
      */
-    blurProgress: (() -> Float)? = null,
+    bottomContent: @Composable () -> Unit = {},
     /**
-     * 是否自带渐进模糊带/玻璃底。默认 true（本组件自己承担顶栏背景）。
-     *
-     * 传 false 时只画栏内容（标题 / 返回键 / 按钮 / [content]），背景完全透明，交给外层
-     * 容器（例如把「标题行 + 标签行」当成一整块的 `MiuixProgressiveBlurBar`）统一铺一条
-     * 从 y=0 到底的模糊带。这样两行之间不会出现「标题行已模糊、标签行还没模糊」的
-     * 硬水平接缝，也不会有两层带互相叠加。
+     * 内容是否已离开静止位（`canScrollBackward` / 上推回弹）。官方 `GlassTopAppBar`
+     * 用它驱动胶囊浮现与渐进带 alpha。
      */
-    drawBand: Boolean = true,
+    isContentScrolled: (() -> Boolean)? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     // The Miuix-styled bar is static and ignores its scroll behavior, but pages still attach
@@ -371,22 +417,17 @@ fun TopAppBarPaged(
         }
     }
 
-    // Only paint the bar's own fill when there is nothing to blur; otherwise it would cover the
-    // progressive blur layer sitting behind the bar.
-    val barFill = if (backdrop == null) {
-        top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
-    } else {
-        Color.Transparent
-    }
-
     // The library's convenience overload defaults `isContentScrolled` to TRUE when no
     // scrollBehavior is supplied, which pins the glass capsule on forever. Pages here track the
     // scroll state themselves, so forward it explicitly; derivedStateOf keeps the bar from
     // recomposing on every scrolled pixel.
-    val contentScrolled by remember { derivedStateOf { canScrollBackward() } }
+    //
+    // 优先用 isContentScrolled：它能把「短列表上推回弹」也算进来，而 canScrollBackward
+    // 在不满一屏时恒为 false，胶囊永远不浮现。
+    val scrolledSignal: () -> Boolean = isContentScrolled ?: canScrollBackward
+    val contentScrolled by remember(scrolledSignal) { derivedStateOf { scrolledSignal() } }
 
-    // 栏内容（标题 / 返回键 / 按钮 / 附加 content）自绘成一层，官方顶栏只提供玻璃底：
-    // 自绘路径下它同时是 [MiuixProgressiveBlurBar] 的前景，带按固定约束独立测量。
+    // 栏内容（标题 / 返回键 / 按钮 / 附加 content）自绘成一层，官方顶栏只提供玻璃底。
     val barContent: @Composable (Modifier) -> Unit = { contentModifier ->
         Column(
             modifier = contentModifier
@@ -400,10 +441,13 @@ fun TopAppBarPaged(
         ) {
             val centerTitle = titleHorizontalAlignment == Alignment.CenterHorizontally
             val titleContent: @Composable () -> Unit = {
+                // 标题颜色走 Miuix 的 onSurface：直接给 Miuix `Text` 注入内容色，
+                // 排版则交给调用方自己给的 `style`（见 [PageTitle]）。
+                // 这里不再覆盖 Material 的 LocalTextStyle——Miuix `Text` 根本不读它，
+                // 只会让「我的收藏 / 浏览记录」看起来被设了字号、实际仍是正文样式。
                 CompositionLocalProvider(
                     LocalContentColor provides top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
                     top.yukonga.miuix.kmp.theme.LocalContentColor provides top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
-                    LocalTextStyle provides MaterialTheme.typography.titleLarge,
                     content = title,
                 )
             }
@@ -452,39 +496,24 @@ fun TopAppBarPaged(
         }
     }
 
+    // 官方路径：背景、渐进带、胶囊材质与浮现动效全部交给 GlassTopAppBar。
+    // 标题/按钮仍由本 wrapper 自绘并叠在其上 —— 官方 title 是 String，
+    // 承载不了 ExplorePage / NotificationsPage 塞进 title 槽的整条 tab row。
+    //
+    // 多行头部走 bottomContent：官方会把它的高度计入带高与渐变起点，
+    // 两行之间因此不会出现「上行已糊、下行还清晰」的硬接缝。
     CompositionLocalProvider(LocalTopBarScrolled provides { contentScrolled }) {
-        if (!drawBand) {
-            // 外层容器已铺统一模糊带：这里只出栏内容，背景透明，避免双层带叠加或
-            // 内层不透明底盖住外层模糊。
-            barContent(modifier.fillMaxWidth())
-        } else if (blurBandHeight != null && backdrop != null) {
-            // 自绘渐进带：官方几何（(前景 + 20dp) × 1.2）+ 传入基线钳制。带与前景是 Layout 的两个
-            // 子项，带按固定约束独立测量，宿主高度只由前景决定 —— 栏高与 Scaffold innerPadding 不变。
-            MiuixProgressiveBlurBar(
+        Box(modifier = modifier.fillMaxWidth()) {
+            GlassTopAppBar(
+                title = "",
+                isContentScrolled = contentScrolled,
+                expandable = expandable,
+                progressiveBlur = true,
                 backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
-                blurProgress = blurProgress,
-                blurBandHeight = blurBandHeight,
-                isContentScrolled = { contentScrolled },
-            ) {
-                barContent(modifier.fillMaxWidth())
-            }
-        } else {
-            Box(modifier = modifier.fillMaxWidth()) {
-                // Miuix standard glass foundation: official progressive band, material and scroll
-                // behaviour. The page's custom title / tab row / buttons are overlaid below, so every
-                // caller of this wrapper gets the official glass rendering without owning a second
-                // layerBackdrop recording (the source of the rectangular shadow footprints).
-                GlassTopAppBar(
-                    title = "",
-                    isContentScrolled = contentScrolled,
-                    expandable = false,
-                    progressiveBlur = true,
-                    backdrop = backdrop,
-                    scrollBehavior = scrollBehavior,
-                )
-                barContent(Modifier)
-            }
+                bottomContent = bottomContent,
+            )
+            barContent(Modifier)
         }
     }
 }
