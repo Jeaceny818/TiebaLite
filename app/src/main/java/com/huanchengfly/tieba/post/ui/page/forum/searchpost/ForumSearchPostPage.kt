@@ -401,9 +401,7 @@ private fun SortToolBar(
             with(tabDensity) { total.toDp() }
         }
         val surfaceColor = MiuixTheme.colorScheme.surface
-        val solidBackdrop = rememberLayerBackdrop {
-            drawRect(surfaceColor)
-        }
+        val solidBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
         GlassSegmentedTabRow(
             tabs = filterLabels,
             selectedIndex = filterTypes.indexOf(filterType()),

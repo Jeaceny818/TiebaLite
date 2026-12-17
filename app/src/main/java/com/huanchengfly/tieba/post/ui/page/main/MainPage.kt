@@ -1065,12 +1065,10 @@ private fun MainNavigationSuiteScaffold(
     // when the device can run AGSL (API 33+); below that the bar falls back to its flat surface.
     val railSurfaceColor = MiuixTheme.colorScheme.surface
     val barBackdrop = if (isRuntimeShaderSupported()) {
-        miuixRememberLayerBackdrop {
-            // Rail 的独立采样层必须始终有底色：避让后右侧未覆盖区域不能采样成黑色。
-            // 页面自身的 MyScaffold 捕获仍单独负责顶栏渐进模糊，不把模糊结果二次带入 Rail。
-            drawRect(railSurfaceColor)
-            drawContent()
-        }
+        // rc06 起 rememberLayerBackdrop 用 backgroundColor 代替尾随 onDraw lambda：
+        // 底色（drawRect）仍画在 drawContent 之前，避让后右侧未覆盖区域不会采样成黑色。
+        // 页面自身的 MyScaffold 捕获仍单独负责顶栏渐进模糊，不把模糊结果二次带入 Rail。
+        miuixRememberLayerBackdrop(backgroundColor = railSurfaceColor)
     } else null
 
     val isGlassRail = mainNavSuiteType == MainNavigationSuiteType.NavigationRail ||
@@ -1136,7 +1134,7 @@ private fun MainNavigationSuiteScaffold(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .layerBackdrop(barBackdrop ?: miuixRememberLayerBackdrop { })
+                            .layerBackdrop(barBackdrop ?: miuixRememberLayerBackdrop())
                             .navigationSuiteScaffoldConsumeWindowInsets(
                                 navigationSuiteType,
                                 navigationBarAtop,

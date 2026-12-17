@@ -45,9 +45,9 @@ fun AppSegmentedTabRow(
     // 兜底——不含任何内容（不 drawContent），因此永不产生自引用；表面呈实色玻璃胶囊，
     // 轨道、滑动选中胶囊与描边/阴影动画都保留。
     val surfaceColor = MiuixTheme.colorScheme.surface
-    val solidBackdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-    }
+    // rc06 起改为 backgroundColor（原尾随 lambda 只画 surface 底色、不 drawContent，
+    // 与 backgroundColor 的缺省绘制块语义一致，且不会把组件自身内容录进采样层）。
+    val solidBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
 
     val measurer = rememberTextMeasurer()
     // 槽位按「选中态」的样式量：GlassSegmentedTabRow 内部选中项用 subtitle（14sp/Bold）、

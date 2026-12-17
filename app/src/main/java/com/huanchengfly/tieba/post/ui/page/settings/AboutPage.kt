@@ -105,10 +105,9 @@ fun AboutPage(
     // A capture of the flowing-light layer only. The glass card, the header blur and the wordmark
     // all sample it, so they blur the *light* rather than the page that contains them — a blur
     // sampling a capture that includes itself feeds back frame after frame and washes out.
-    val lightBackdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    // rc06 起 rememberLayerBackdrop 用 backgroundColor 代替尾随 onDraw lambda：
+    // 底色仍先于 drawContent 画入捕获层。
+    val lightBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
 
     SettingsScaffold(
         modifier = modifier,

@@ -898,7 +898,7 @@ fun ThreadHeader(
     // 底片此前是 matchParentSize 铺满整行的 Spacer，那层底色就是功能栏底下的大灰条；
     // 现在底片只铺在轨道这一块下面，既给玻璃提供录制源，又不会在整行留下色带。
     val trackBase = MaterialTheme.colorScheme.surface
-    val sortBackdrop = rememberLayerBackdrop { drawRect(trackBase) }
+    val sortBackdrop = rememberLayerBackdrop(backgroundColor = trackBase)
 
     Row(
         // 不用 height(IntrinsicSize.Min)：组件内部是带 weight 的 Row，intrinsic 查询的
@@ -949,7 +949,7 @@ private fun ReplyCountPill(
     modifier: Modifier = Modifier,
 ) {
     val pillBase = MaterialTheme.colorScheme.surface
-    val pillBackdrop = rememberLayerBackdrop { drawRect(pillBase) }
+    val pillBackdrop = rememberLayerBackdrop(backgroundColor = pillBase)
     Box(modifier = modifier) {
         // 录制方是玻璃的兄弟且先绘制，互不包含；按胶囊轮廓裁剪，避免四角露出方形底色。
         Spacer(

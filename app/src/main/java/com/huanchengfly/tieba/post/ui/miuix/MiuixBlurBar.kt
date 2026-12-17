@@ -84,12 +84,10 @@ fun rememberMiuixBarBackdrop(): LayerBackdrop? {
     val supported = isRuntimeShaderSupported() && ShaderBlurProbe.renderable
     val surfaceColor = MiuixTheme.colorScheme.surface
     return if (supported) {
-        rememberLayerBackdrop {
-            // layerBackdrop only captures the wrapped node's own drawing; the opaque surface
-            // base keeps the blur from sampling into transparent areas (guide: Background Color).
-            drawRect(surfaceColor)
-            drawContent()
-        }
+        // rc06 起 rememberLayerBackdrop 只接受 backgroundColor / onDrawUnderlay：底色作为
+        // 捕获层的第一层（drawRect(bg)）画在 drawContent 之前，layerBackdrop 只捕获包裹
+        // 节点的自身绘制，不透底（同上「避免采样进透明区」语义）。
+        rememberLayerBackdrop(backgroundColor = surfaceColor)
     } else {
         null
     }
@@ -285,13 +283,17 @@ fun MiuixProgressiveBlurBar(
     // band. GlassIconButton consumes this secondary layer, not the page's unblurred backdrop.
     var backgroundCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val progressiveBackdrop = if (!bandScrim) {
-        rememberLayerBackdrop {
-            val coordinates = backgroundCoordinates ?: return@rememberLayerBackdrop
-            with(backdrop) {
-                drawBackdrop(this@rememberLayerBackdrop, coordinates)
-            }
-            drawContent()
-        }
+        rememberLayerBackdrop(
+            // rc06 迁移：原 onDraw 内的「先画外层 backdrop 捕获内容、再 drawContent」等价于
+            // onDrawUnderlay（画在捕获内容下方、只参与采样）；对齐官方 GlassTopAppBar rc06：
+            // underlay 里用外层 backdrop 的 drawBackdrop 把原始页面画进本层。
+            onDrawUnderlay = {
+                val coordinates = backgroundCoordinates?.takeIf { it.isAttached }
+                with(backdrop) {
+                    drawBackdrop(this@rememberLayerBackdrop, coordinates)
+                }
+            },
+        )
     } else {
         null
     }
